@@ -78,7 +78,7 @@
 "app.fileManager.archiveTransfer.folder" = "Folder: %@";
 "app.fileManager.archiveTransfer.moveMultiple" = "Move %d item(s) to archive?";
 "app.fileManager.archiveTransfer.moveSingle" = "Move \"%@\" to archive?";
-"app.fileManager.archiveTransfer.replaceWarning" = "Existing entries with the same name in that location will be replaced without another prompt.";
+"app.fileManager.archiveTransfer.replaceWarning" = "Entries with the same name in that location will be replaced without another prompt.";
 "app.fileManager.archiveTransfer.sourceRemovalWarning" = "The source items will be removed after the archive is updated.";
 "app.fileManager.cannotActionArchiveIntoSelf" = "Cannot %@ an archive into itself";
 "app.fileManager.cannotActionIntoDescendant" = "Cannot %@ a folder into its descendant";
