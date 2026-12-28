@@ -17,8 +17,8 @@ const Variant = enum {
 
     fn libName(self: Variant) []const u8 {
         return switch (self) {
-            .mainline => "lib7zip",
-            .zs => "lib7zip-zs",
+            .mainline => "7zip",
+            .zs => "7zip-zs",
             .all => unreachable,
         };
     }
@@ -622,24 +622,8 @@ fn buildLib(
     // =====================================================================
 
     const dest_dir = std.fmt.allocPrint(b.allocator, "lib/{s}", .{arch_str}) catch @panic("OOM");
-    const dest_name = std.fmt.allocPrint(b.allocator, "{s}.a", .{lib_name}) catch @panic("OOM");
-
-    // Zig emits a SysV archive here, but Darwin's linker requires 64-bit Mach-O
-    // members to start on 8-byte boundaries. Repack the finished archive with
-    // the tracked helper script, which uses the standalone zig ar tool.
-    const archive_for_install: std.Build.LazyPath = blk: {
-        if (@import("builtin").os.tag != .macos or target.result.os.tag != .macos) {
-            break :blk lib.getEmittedBin();
-        }
-
-        const repack = b.addSystemCommand(&.{ "sh", "project/scripts/repack-darwin-archive.sh" });
-        repack.addArg(b.graph.zig_exe);
-        repack.addFileArg(lib.getEmittedBin());
-        break :blk repack.addOutputFileArg(dest_name);
-    };
-
-    const install = b.addInstallFileWithDir(archive_for_install, .{ .custom = dest_dir }, dest_name);
-    archive_for_install.addStepDependencies(&install.step);
+    const dest_name = std.fmt.allocPrint(b.allocator, "lib{s}.a", .{lib_name}) catch @panic("OOM");
+    const install = b.addInstallFileWithDir(lib.getEmittedBin(), .{ .custom = dest_dir }, dest_name);
     install.step.dependOn(&lib.step);
     return install;
 }
