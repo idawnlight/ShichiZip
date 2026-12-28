@@ -20,10 +20,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Xcode 27.2
+          - name: Xcode 27.3
             runner: xcode-27
-            developer_dir: /Applications/Xcode_27.2.app/Contents/Developer
-            cache_key: xcode-27.2
+            developer_dir: /Applications/Xcode_27.3.app/Contents/Developer
+            cache_key: xcode-27.3
     env:
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
       MACOSX_DEPLOYMENT_TARGET: "14.0"
