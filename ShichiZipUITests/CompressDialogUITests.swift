@@ -11,7 +11,7 @@ final class CompressDialogUITests: ShichiZipUITestCase {
     }
 
     func testCompressDialogAppears() throws {
-        let tempDir = try makeTemporaryDirectory(named: "compress")
+        let tempDir = try makeTemporaryDirectory(named: String(repeating: "long-compress-path-", count: 7))
         try createTextFile(at: tempDir.appendingPathComponent("file1.txt"))
 
         navigateLeftPane(to: tempDir.path)
@@ -41,6 +41,22 @@ final class CompressDialogUITests: ShichiZipUITestCase {
         let methodPopup = app.popUpButtons.matching(identifier: "compress.method").firstMatch
         XCTAssertTrue(methodPopup.exists, "Method popup should exist")
 
+        let slider = app.sliders["compress.levelSlider"]
+        XCTAssertTrue(slider.exists)
+        XCTAssertGreaterThan(slider.frame.width, 0)
+        let show = app.checkBoxes["compress.showPassword"]
+        let encrypt = app.checkBoxes["compress.encryptNames"]
+        XCTAssertTrue(show.exists && encrypt.exists)
+        let gap = encrypt.frame.minY - show.frame.maxY
+        XCTAssertGreaterThanOrEqual(gap, 0)
+        XCTAssertLessThanOrEqual(gap, 12)
+        let path = app.staticTexts["compress.sourcePath"]
+        XCTAssertTrue(path.exists)
+        let browse = app.buttons["compress.browseButton"]
+        XCTAssertTrue(browse.isHittable)
+        XCTAssertLessThan(path.frame.maxX, browse.frame.maxX)
+        XCTAssertTrue(app.buttons["compress.advancedOptions"].isHittable)
+
         // Cancel
         let cancelButton = app.buttons.matching(identifier: "modal.button.0").firstMatch
         XCTAssertTrue(cancelButton.exists)
@@ -68,11 +84,48 @@ final class CompressDialogUITests: ShichiZipUITestCase {
 
             let cancelButton = app.buttons.matching(identifier: "modal.button.0").firstMatch
             cancelButton.click()
-
-            usleep(300_000)
+            wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: archivePathField)], timeout: 5)
         }
 
         XCTAssertTrue(app.state == .runningForeground)
+    }
+
+    func testAdvancedOptionsAppliesOnlyConfirmedChanges() throws {
+        let directory = try makeTemporaryDirectory(named: "advancedOptions")
+        try createTextFile(at: directory.appendingPathComponent("data.txt"))
+        navigateLeftPane(to: directory.path)
+        let file = leftPaneTable.cells.staticTexts["data.txt"]
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        file.click()
+        let menu = app.menuBars.menuBarItems["File"]
+        menu.click()
+        menu.menus.menuItems["Add"].click()
+
+        let advanced = app.buttons["compress.advancedOptions"]
+        let option = app.checkBoxes["compress.advanced.preserveAccessTime"]
+        XCTAssertTrue(advanced.waitForExistence(timeout: 5))
+        XCTAssertEqual(advanced.title, "Advanced Options…")
+        advanced.click()
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        let titles = app.sheets.staticTexts.matching(identifier: "modal.title").allElementsBoundByIndex
+            .map { $0.value as? String ?? $0.label }
+        XCTAssertTrue(titles.contains("Advanced Options"))
+        XCTAssertFalse(titles.contains("Advanced Options…"))
+        let initial = try XCTUnwrap(option.value as? Int)
+        option.click()
+        app.buttons["OK"].click()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: option)], timeout: 5)
+        for _ in 0 ..< 2 {
+            XCTAssertTrue(advanced.isHittable)
+            advanced.click()
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            XCTAssertEqual(option.value as? Int, 1 - initial)
+            option.click()
+            app.typeKey(.escape, modifierFlags: [])
+            wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: option)], timeout: 5)
+        }
+        app.buttons["modal.button.0"].click()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: advanced)], timeout: 5)
     }
 
     func testCompressValidationFailureKeepsDialogOpen() throws {

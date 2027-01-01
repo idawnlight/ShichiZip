@@ -2,7 +2,6 @@
 "app.chooseDestination" = "選擇目的地資料夾：";
 "app.labelColon" = "%@：";
 "app.optional" = "選用";
-"app.reenterPassword" = "重新輸入密碼";
 
 "app.about.bundleIdLabel" = "識別碼";
 "app.about.coreLabel" = "核心";
@@ -38,10 +37,23 @@
 "app.benchmark.insufficientMemory" = "記憶體不足";
 "app.benchmark.usableLimit" = "可用限制：%@ MB";
 
+"app.compress.advancedOptions" = "進階選項…";
+"app.compress.error.enterArchivePath" = "請輸入壓縮檔路徑。";
+"app.compress.error.invalidThreadCount" = "執行緒數必須為正整數或 Auto。";
 "app.compress.excludeMacResources" = "排除 macOS 資源檔";
 "app.compress.excludeOfficeLockFiles" = "排除文件暫存檔";
 "app.compress.excludeOfficeLockFilesHelp" = "Word、WPS 等開啟文件時產生的 ~$*、.~* 檔案";
+"app.compress.memoryCompressingShort" = "壓縮需 %@";
+"app.compress.memoryCompressingWithLimit" = "壓縮需 %1$@ / 上限 %2$@";
+"app.compress.memoryDecompressingShort" = "解壓需 %@";
+"app.compress.memoryLimitShort" = "記憶體上限：";
 "app.compress.order" = "順序：";
+"app.compress.saveAs" = "輸出至：";
+"app.compress.section.performance" = "效能與記憶體預算";
+"app.compress.section.updateAndPaths" = "更新與路徑";
+"app.compress.section.volumes" = "分卷與參數";
+"app.compress.splitPlaceholder" = "例如 100M、4G";
+"app.compress.ultraPlusShort" = "極限+";
 
 "app.deleteTempFiles.columnItem" = "項目";
 "app.deleteTempFiles.item" = "個項目";
@@ -52,7 +64,6 @@
 "app.dialog.itemsLabel" = "項目：";
 
 "app.extract.createSeparateFolder" = "建立個別目的地資料夾";
-"app.extract.currentPaths" = "目前路徑";
 "app.extract.inheritQuarantine" = "繼承下載檔案的隔離屬性（若適用）";
 "app.extract.moveToTrash" = "解壓縮後將壓縮檔移到垃圾桶";
 "app.extract.separateFolder" = "個別資料夾：";
@@ -257,9 +268,19 @@
 
 "column.checksum" = "雜湊值";
 
+"compress.archive" = "壓縮檔：";
+"compress.archiveFormat" = "格式：";
 "compress.browse" = "瀏覽…";
+"compress.compressionLevel" = "等級：";
+"compress.compressionMethod" = "方法：";
 "compress.cpuThreads" = "CPU 執行緒：";
 "compress.createSFX" = "建立 Windows 自解壓縮檔 (SFX)";
+"compress.dictionarySize" = "字典大小：";
+"compress.encryptionMethod" = "加密方法：";
+"compress.parameters" = "參數：";
+"compress.solidBlockSize" = "結實區塊：";
+"compress.updateMode" = "更新模式：";
+"compress.wordSize" = "字組大小：";
 
 "delete.deleting" = "正在刪除…";
 
@@ -287,6 +308,8 @@
 "settings.specified" = "指定位置：";
 
 "shell.openArchive" = "開啟壓縮檔…";
+
+"split.toVolumesBytes" = "分卷大小：";
 
 "time.timestampPrecision" = "時間戳記精確度：";
 

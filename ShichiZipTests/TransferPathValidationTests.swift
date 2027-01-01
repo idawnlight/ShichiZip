@@ -6,6 +6,13 @@
 import XCTest
 
 final class TransferPathValidationTests: XCTestCase {
+    func testUserPathPreservesSystemSymlinkAndIgnoresBaseForAbsolutePaths() {
+        let base = URL(filePath: "/tmp", directoryHint: .notDirectory)
+        XCTAssertEqual(szStandardizedFileURL(fromUserPath: "dest", relativeTo: base).path, "/tmp/dest")
+        XCTAssertEqual(szStandardizedFileURL(fromUserPath: "/other/./dest", relativeTo: base).path, "/other/dest")
+        XCTAssertEqual(szStandardizedFileURL(fromUserPath: "~/dest", relativeTo: base).path, NSHomeDirectory() + "/dest")
+    }
+
     func testArchiveDestinationConflictRejectsArchiveItselfInSelection() throws {
         let tempRoot = try makeTemporaryDirectory(named: "archive-self-conflict")
         let archiveURL = tempRoot.appendingPathComponent("payload.7z")

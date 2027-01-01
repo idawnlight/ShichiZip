@@ -30,16 +30,21 @@ enum FileManagerArchiveCommandSupport {
             return
         }
 
-        let selectedURLs = snapshot.selection.fileURLs
-        guard !selectedURLs.isEmpty else { return }
+        let items = activePane.selectedFileSystemItems()
+        guard !items.isEmpty else { return }
 
+        let selectedURLs = items.map(\.url.standardizedFileURL)
         let baseDirectory = snapshot.currentDirectoryURL
+        let selectionSummary = FileManagerItemPresentation.selectedSummaryText(FileManagerItemPresentation.summary(for: items))
+        let singleSourceIsDirectory = items.count == 1 ? items.first?.isDirectory : nil
 
         Task { @MainActor [weak activePane, weak parentWindow] in
             guard let activePane else { return }
 
             let compressDialog = CompressDialogController(sourceURLs: selectedURLs,
-                                                          baseDirectory: baseDirectory)
+                                                          baseDirectory: baseDirectory,
+                                                          selectionSummary: selectionSummary,
+                                                          singleSourceIsDirectory: singleSourceIsDirectory)
             guard let result = await compressDialog.runModal(for: parentWindow),
                   let parentWindow
             else {
@@ -434,14 +439,13 @@ enum FileManagerArchiveCommandSupport {
     private static func promptForArchiveDestination(from snapshot: FileManagerPaneSnapshot,
                                                     parentWindow: NSWindow?) async -> ExtractDialogResult?
     {
+        guard let archiveURL = snapshot.selectedArchiveCandidateURL else { return nil }
         let dialog = ExtractDialogController(suggestedDestinationURL: snapshot.currentDirectoryURL,
                                              baseDirectory: snapshot.currentDirectoryURL,
-                                             message: snapshot.extractDialogInfoText,
-                                             defaultPathMode: snapshot.isVirtualLocation ? .currentPaths : .fullPaths,
-                                             showsCurrentPathsOption: snapshot.isVirtualLocation,
-                                             suggestedSplitDestinationName: snapshot.suggestedExtractDestinationName,
-                                             sourceArchiveAvailableForMoveToTrash: snapshot.sourceArchiveURLForPostProcessing != nil,
-                                             sourceArchiveAvailableForQuarantineInheritance: snapshot.quarantineSourceArchiveURLForExtraction != nil)
+                                             sourceArchiveURL: archiveURL,
+                                             suggestedSplitDestinationName: archiveURL.deletingPathExtension().lastPathComponent,
+                                             sourceArchiveAvailableForMoveToTrash: true,
+                                             sourceArchiveAvailableForQuarantineInheritance: true)
         return await dialog.runModal(for: parentWindow)
     }
 }

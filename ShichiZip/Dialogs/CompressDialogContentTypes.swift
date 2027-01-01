@@ -115,17 +115,22 @@ extension CompressDialogController {
         case bytes(UInt64)
     }
 
+    @MainActor
     struct CompressDialogControls {
         let archivePathField: NSComboBox
         let browseButton: NSButton
         let formatPopup: NSPopUpButton
         let levelPopup: NSPopUpButton
+        let levelSlider: NSSlider
+        let levelMinCaptionLabel: NSTextField
+        let levelMaxCaptionLabel: NSTextField
         let methodPopup: NSPopUpButton
         let dictionaryPopup: NSPopUpButton
         let wordPopup: NSPopUpButton
         let solidPopup: NSPopUpButton
         let threadField: NSComboBox
         let memoryUsagePopup: NSPopUpButton
+        let memoryBudgetBar: SZCapacityBarView
         let splitVolumesField: NSComboBox
         let parametersField: NSTextField
         let updateModePopup: NSPopUpButton
@@ -142,9 +147,6 @@ extension CompressDialogController {
         let threadInfoLabel: NSTextField
         let compressionMemoryLabel: NSTextField
         let decompressionMemoryLabel: NSTextField
-        let memoryUsageRow: NSView
-        let compressionMemoryRow: NSView
-        let decompressionMemoryRow: NSView
         let passwordField: SZPasswordField
         let confirmationField: SZPasswordField
         let showPasswordCheckbox: NSButton
@@ -158,5 +160,72 @@ extension CompressDialogController {
         let supportsSFX: (FormatOption?, MethodOption?) -> Bool
         let compressionResourceEstimate: (FormatOption, MethodOption?, Int, UInt64, String, String) -> CompressionResourceEstimate
         let refreshAdvancedOptionsSummary: () -> Void
+    }
+}
+
+extension CompressDialogController.CompressDialogControls {
+    private typealias Layout = CompressDialogController.CompressDialogLayout
+
+    init(owner: CompressDialogController, state: CompressDialogController.CompressDialogState,
+         left: CompressDialogController.CompressDialogLayout.Column,
+         right: CompressDialogController.CompressDialogLayout.Column)
+    {
+        archivePathField = SZAlignedComboBox(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        formatPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        browseButton = NSButton(title: SZL10n.string("compress.browse"), target: nil, action: nil)
+
+        let settingsChanged = #selector(CompressDialogController.compressionSettingsChanged(_:))
+        levelPopup = left.makePopup("compress.level", owner: owner, action: settingsChanged)
+        levelSlider = NSSlider(value: 0, minValue: 0, maxValue: 5, target: owner,
+                               action: #selector(CompressDialogController.levelSliderChanged(_:)))
+        levelMinCaptionLabel = DialogLayout.makeLabel("", size: 10.5, color: .secondaryLabelColor)
+        levelMaxCaptionLabel = DialogLayout.makeLabel("", size: 10.5, color: .secondaryLabelColor)
+        methodPopup = left.makePopup("compress.method", owner: owner, action: #selector(CompressDialogController.methodChanged(_:)))
+        dictionaryPopup = left.makePopup("compress.dictionary", owner: owner, action: settingsChanged)
+        wordPopup = left.makePopup("compress.word", owner: owner, action: settingsChanged)
+        solidPopup = left.makePopup("compress.solid", owner: owner, action: settingsChanged)
+        dictionaryLabel = left.label(SZL10n.colonLabel("column.dictionary"))
+        wordLabel = left.label(SZL10n.string("compress.wordSize"))
+
+        let leftFrame = NSRect(x: 0, y: 0, width: left.controlWidth, height: 24)
+        splitVolumesField = SZAlignedComboBox(frame: leftFrame)
+        parametersField = NSTextField(frame: leftFrame)
+        threadField = SZAlignedComboBox(frame: NSRect(x: 0, y: 0, width: 150, height: 24))
+        threadInfoLabel = DialogLayout.makeLabel("", size: 12, color: .secondaryLabelColor, monospacedDigits: true)
+        memoryUsagePopup = left.makePopup("compress.memoryUsage", owner: owner, action: settingsChanged)
+        memoryBudgetBar = SZCapacityBarView(frame: .zero)
+        compressionMemoryLabel = DialogLayout.makeLabel("—", size: 11.5, weight: .medium, monospacedDigits: true)
+        decompressionMemoryLabel = DialogLayout.makeLabel("—", size: 11.5, color: .secondaryLabelColor, monospacedDigits: true)
+
+        updateModePopup = right.makePopup("compress.updateMode")
+        pathModePopup = right.makePopup("compress.pathMode")
+        excludeMacResourceFilesCheckbox = Layout.checkbox("compress.excludeMacResources",
+                                                          title: SZL10n.string("app.compress.excludeMacResources"),
+                                                          checked: state.excludeMacResourceFiles)
+        excludeOfficeLockFilesCheckbox = Layout.checkbox("compress.excludeOfficeLockFiles",
+                                                         title: SZL10n.string("app.compress.excludeOfficeLockFiles"),
+                                                         checked: state.excludeOfficeLockFiles)
+        openSharedCheckbox = Layout.checkbox("compress.openShared", title: SZL10n.string("compress.compressShared"),
+                                             checked: state.openSharedFiles)
+        createSFXCheckbox = Layout.checkbox("compress.createSFX", title: SZL10n.string("compress.createSFX"),
+                                            checked: state.createSFX, owner: owner,
+                                            action: #selector(CompressDialogController.createSFXToggled(_:)))
+        deleteAfterCheckbox = Layout.checkbox("compress.deleteAfter", title: SZL10n.string("compress.deleteAfter"),
+                                              checked: state.deleteAfterCompression)
+
+        encryptionPopup = right.makePopup("compress.encryption")
+        passwordField = SZPasswordField(value: state.password, placeholder: SZL10n.string("app.optional"),
+                                        accessibilityIdentifier: "compress.password")
+        confirmationField = SZPasswordField(value: state.confirmation,
+                                            placeholder: SZL10n.strippingTrailingColon(SZL10n.string("password.reenterPassword")),
+                                            accessibilityIdentifier: "compress.confirmPassword")
+        showPasswordCheckbox = Layout.checkbox("compress.showPassword", title: SZL10n.string("password.showPassword"),
+                                               checked: state.showPassword, owner: owner,
+                                               action: #selector(CompressDialogController.showPasswordToggled(_:)))
+        encryptNamesCheckbox = Layout.checkbox("compress.encryptNames", title: SZL10n.string("compress.encryptFileNames"),
+                                               checked: state.encryptNames, owner: owner,
+                                               action: #selector(CompressDialogController.encryptNamesToggled(_:)))
+        advancedOptionsSummaryLabel = DialogLayout.makeLabel("", size: 11.5, color: .secondaryLabelColor,
+                                                             monospaced: true, selectable: true)
     }
 }

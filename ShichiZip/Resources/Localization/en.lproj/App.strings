@@ -2,7 +2,6 @@
 "app.chooseDestination" = "Choose destination folder:";
 "app.labelColon" = "%@:";
 "app.optional" = "Optional";
-"app.reenterPassword" = "Retype password";
 
 "app.about.bundleIdLabel" = "Bundle ID";
 "app.about.coreLabel" = "Core";
@@ -38,10 +37,23 @@
 "app.benchmark.insufficientMemory" = "Insufficient Memory";
 "app.benchmark.usableLimit" = "Usable limit: %@ MB";
 
+"app.compress.advancedOptions" = "Advanced Options…";
+"app.compress.error.enterArchivePath" = "Enter an archive path.";
+"app.compress.error.invalidThreadCount" = "Thread count must be a positive number or Auto.";
 "app.compress.excludeMacResources" = "Exclude macOS resource files";
 "app.compress.excludeOfficeLockFiles" = "Exclude document temp files";
 "app.compress.excludeOfficeLockFilesHelp" = "Lock files that Word, WPS and similar apps create next to open documents (~$*, .~*)";
+"app.compress.memoryCompressingShort" = "Compress: %@";
+"app.compress.memoryCompressingWithLimit" = "Compress: %1$@ / %2$@";
+"app.compress.memoryDecompressingShort" = "Decomp: %@";
+"app.compress.memoryLimitShort" = "Memory limit:";
 "app.compress.order" = "Order:";
+"app.compress.saveAs" = "Save as:";
+"app.compress.section.performance" = "Performance & Memory";
+"app.compress.section.updateAndPaths" = "Update & Paths";
+"app.compress.section.volumes" = "Volumes & Parameters";
+"app.compress.splitPlaceholder" = "e.g. 100M, 4G";
+"app.compress.ultraPlusShort" = "Ultra+";
 
 "app.deleteTempFiles.columnItem" = "Item";
 "app.deleteTempFiles.item" = "item";
@@ -52,7 +64,6 @@
 "app.dialog.itemsLabel" = "Items:";
 
 "app.extract.createSeparateFolder" = "Create a separate destination folder";
-"app.extract.currentPaths" = "Current Paths";
 "app.extract.inheritQuarantine" = "Inherit quarantine from downloaded file (if applicable)";
 "app.extract.moveToTrash" = "Move compressed file to Trash after extraction";
 "app.extract.separateFolder" = "Separate folder:";
@@ -252,9 +263,13 @@
 
 "checksum.calculating" = "Calculating checksum…";
 
+"compress.archiveFormat" = "Format:";
 "compress.browse" = "Browse…";
+"compress.compressionLevel" = "Level:";
+"compress.compressionMethod" = "Method:";
 "compress.cpuThreads" = "CPU threads:";
 "compress.createSFX" = "Create Windows SFX archive";
+"compress.solidBlockSize" = "Solid block:";
 
 "delete.deleting" = "Deleting…";
 
@@ -266,6 +281,8 @@
 "settings.current" = "Current folder";
 
 "shell.openArchive" = "Open Archive…";
+
+"split.toVolumesBytes" = "Split size:";
 
 "tools.deleteTempFiles" = "Delete Temporary Files…";
 

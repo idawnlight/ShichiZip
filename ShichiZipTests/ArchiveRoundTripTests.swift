@@ -118,6 +118,42 @@ final class ArchiveRoundTripTests: XCTestCase {
 
     // MARK: - Unencrypted round-trip
 
+    @MainActor
+    func testIndependent7zInputsAndSingleUnencryptedZipInputRoundTripAsFlatFiles() throws {
+        for format in [SZArchiveFormat.format7z, .formatZip] {
+            let root = try makeTemporaryDirectory(named: "flat-roundtrip")
+            var payloads = ["input.txt": "One — 新\n"]
+            if format == .format7z { payloads["second.txt"] = "Two\0\n" }
+            let inputs = try writePayloads(payloads, into: root)
+            let url = root.appendingPathComponent(format == .format7z ? "out.7z" : "out.zip")
+            let dialog = CompressDialogController(sourceURLs: inputs, baseDirectory: root,
+                                                  singleSourceIsDirectory: false, preferenceDefaults: PreferencesStore())
+            let form = dialog.prepareContentController()
+            form.selectFormat(named: url.pathExtension)
+            dialog.formatChanged(nil)
+            form.setArchivePath(url.path)
+            let result = try dialog.commitCurrentSelectionForTesting()
+            XCTAssertEqual(result.archiveURL, url)
+            XCTAssertEqual(result.settings.format, format)
+            XCTAssertNil(result.settings.password)
+            XCTAssertEqual(result.settings.encryption, .none)
+            try SZArchive.create(atPath: result.archiveURL.path, fromPaths: inputs.map(\.path), settings: result.settings, session: nil)
+            let archive = SZArchive()
+            try archive.open(atPath: url.path, session: nil)
+            defer { archive.close() }
+            XCTAssertEqual(archive.entries().map(\.path).sorted(), payloads.keys.sorted())
+            let output = root.appendingPathComponent("extracted", isDirectory: true)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+            let settings = SZExtractionSettings()
+            settings.pathMode = .fullPaths
+            try archive.extract(toPath: output.path, settings: settings, session: nil)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path).sorted(), payloads.keys.sorted())
+            for (name, payload) in payloads {
+                XCTAssertEqual(try Data(contentsOf: output.appendingPathComponent(name)), Data(payload.utf8))
+            }
+        }
+    }
+
     func testUnencrypted7zRoundTripPreservesPayloadBytes() throws {
         let tempRoot = try makeTemporaryDirectory(named: "roundtrip-7z")
         // Build the source tree inside a single subdirectory so the

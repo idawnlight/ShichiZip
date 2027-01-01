@@ -207,7 +207,7 @@ extension CompressDialogController {
     }
 
     private static var dictLabel: String {
-        SZL10n.string("compress.dictionarySize")
+        SZL10n.colonLabel("column.dictionary")
     }
 
     private static var wordLbl: String {
@@ -340,37 +340,13 @@ extension CompressDialogController {
     }
 
     static func makeAvailableFormats(supportedFormatInfoByName: [String: SZFormatInfo],
-                                     sourceURLs: [URL]) -> [FormatOption]
+                                     isSingleFile: Bool) -> [FormatOption]
     {
-        let isSingleFile = isSingleFileSource(sourceURLs)
-        let supportedNames = Set(
-            supportedFormatInfoByName.values
-                .filter(\.canWrite)
-                .map { $0.name.lowercased() },
-        )
-        let filteredFormats = formatCatalog.filter {
-            guard supportedNames.isEmpty || supportedNames.contains($0.codecName.lowercased()) else {
-                return false
-            }
-
-            let keepsName = supportedFormatInfoByName[$0.codecName.lowercased()]?.keepsName ?? $0.keepsName
-            return isSingleFile || !keepsName
+        let catalog = formatCatalog
+        let filtered = catalog.filter { format in
+            guard let info = supportedFormatInfoByName[format.codecName], info.canWrite else { return false }
+            return isSingleFile || !info.keepsName
         }
-        if !filteredFormats.isEmpty {
-            return filteredFormats
-        }
-
-        return formatCatalog.filter { isSingleFile || !$0.keepsName }
-    }
-
-    private static func isSingleFileSource(_ sourceURLs: [URL]) -> Bool {
-        guard sourceURLs.count == 1,
-              let sourceURL = sourceURLs.first
-        else {
-            return false
-        }
-
-        let resourceValues = try? sourceURL.resourceValues(forKeys: [.isDirectoryKey])
-        return resourceValues?.isDirectory == false
+        return filtered.isEmpty ? catalog.filter { isSingleFile || !$0.keepsName } : filtered
     }
 }

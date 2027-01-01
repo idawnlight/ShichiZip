@@ -8,7 +8,7 @@ struct CompressDialogValidationError: LocalizedError {
 
 @MainActor
 extension CompressDialogController {
-    struct CompressDialogState {
+    struct CompressDialogState: Equatable {
         var archivePath: String
         var format: FormatOption
         var level: Int
@@ -24,7 +24,7 @@ extension CompressDialogController {
         var encryption: SZEncryptionMethod
         var password: String
         var confirmation: String
-        var encryptNames: Bool
+        var desiredEncryptFileNames: Bool
         var createSFX: Bool
         var excludeMacResourceFiles: Bool
         var excludeOfficeLockFiles: Bool
@@ -37,11 +37,16 @@ extension CompressDialogController {
         var formatName: String {
             format.codecName
         }
+
+        var encryptNames: Bool {
+            desiredEncryptFileNames && format.supportsEncryptFileNames && encryption != .none && !password.isEmpty
+        }
     }
 
     @MainActor
     struct CompressDialogResultBuilder {
         let supportsSFX: (FormatOption, MethodOption?) -> Bool
+        let hasBundledSFX: () -> Bool
         let resolveArchiveURL: (String, FormatOption, Bool) throws -> URL
         let parseThreadCount: (String) throws -> UInt32
         let validatePassword: (String, String, FormatOption, SZEncryptionMethod) throws -> String?
@@ -49,35 +54,28 @@ extension CompressDialogController {
         let applyAdvancedOptions: (AdvancedOptionsState, AdvancedOptionsCapabilities, SZCompressionSettings) -> Void
 
         func build(from state: CompressDialogState) throws -> CompressDialogResult {
-            let effectiveCreateSFX = state.createSFX && supportsSFX(state.format, state.method)
-            if state.createSFX, !effectiveCreateSFX {
-                let sfxSupportDescription: String
-                #if SHICHIZIP_ZS_VARIANT
-                    sfxSupportDescription = "Windows SFX is only available for 7z archives using Copy, LZMA, LZMA2, PPMd, FLZMA2, or ZSTD, and requires the bundled 7z.sfx module."
-                #else
-                    sfxSupportDescription = "Windows SFX is only available for 7z archives using Copy, LZMA, LZMA2, or PPMd, and requires the bundled 7z.sfx module."
-                #endif
-                throw NSError(domain: NSCocoaErrorDomain,
-                              code: NSUserCancelledError,
-                              userInfo: [NSLocalizedDescriptionKey: sfxSupportDescription])
+            if state.createSFX, !supportsSFX(state.format, state.method) {
+                let key = hasBundledSFX() ? "app.archive.error.sfxUnsupportedMethod" : "app.archive.error.missingWindowsSFX"
+                throw CompressDialogValidationError(message: SZL10n.string(key))
             }
 
             let trimmedSplitVolumes = state.splitVolumes.trimmingCharacters(in: .whitespacesAndNewlines)
-            if effectiveCreateSFX, !trimmedSplitVolumes.isEmpty {
-                throw NSError(domain: NSCocoaErrorDomain,
-                              code: NSUserCancelledError,
-                              userInfo: [NSLocalizedDescriptionKey: SZL10n.string("app.archive.error.sfxCannotSplitVolumes")])
+            if state.createSFX, !trimmedSplitVolumes.isEmpty {
+                throw CompressDialogValidationError(message: SZL10n.string("app.archive.error.sfxCannotSplitVolumes"))
             }
 
             let normalizedMemoryUsageSpec = state.memoryUsageSpec.trimmingCharacters(in: .whitespacesAndNewlines)
             let archiveURL = try resolveArchiveURL(state.archivePath,
                                                    state.format,
-                                                   effectiveCreateSFX)
+                                                   state.createSFX)
             let threadCount = try parseThreadCount(state.threadText)
-            let normalizedPassword = try validatePassword(state.password,
-                                                          state.confirmation,
-                                                          state.format,
-                                                          state.encryption)
+            let normalizedPassword: String? = if state.encryption != .none,
+                                                 state.format.encryptionOptions.contains(where: { $0.value == state.encryption })
+            {
+                try validatePassword(state.password, state.confirmation, state.format, state.encryption)
+            } else {
+                nil
+            }
             let settings = SZCompressionSettings()
             settings.format = state.format.format
             settings.levelValue = state.level
@@ -87,8 +85,8 @@ extension CompressDialogController {
             settings.pathMode = state.pathMode
             settings.encryption = normalizedPassword == nil ? .none : state.encryption
             settings.password = normalizedPassword
-            settings.encryptFileNames = normalizedPassword != nil && state.format.supportsEncryptFileNames && state.encryptNames
-            settings.createSFX = effectiveCreateSFX
+            settings.encryptFileNames = normalizedPassword != nil && state.encryptNames
+            settings.createSFX = state.createSFX
             settings.excludeMacResourceFiles = state.excludeMacResourceFiles
             settings.excludeOfficeLockFiles = state.excludeOfficeLockFiles
             settings.solidMode = state.format.supportsSolid && state.solidMode
@@ -125,8 +123,10 @@ extension CompressDialogController {
 
         let normalizedSelectedSpec = normalizedMemoryUsageSpec(selectedSpec)
         for option in options {
-            popup.addItem(withTitle: option.title)
-            popup.lastItem?.representedObject = option.value
+            // Distinct limits can round to the same display title. NSPopUpButton deduplicates titles.
+            let item = NSMenuItem(title: option.title, action: nil, keyEquivalent: "")
+            item.representedObject = option.value
+            popup.menu?.addItem(item)
         }
 
         if let selectedIndex = options.firstIndex(where: { $0.value == normalizedSelectedSpec }) {
@@ -298,22 +298,7 @@ extension CompressDialogController {
     }
 
     static func memoryUsageText(for bytes: UInt64) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(min(bytes, UInt64(Int64.max))),
-                                  countStyle: .memory)
-    }
-
-    @MainActor
-    enum ArchivePathHistory {
-        private static let store = PathHistoryStore(entriesKey: "FileManager.CompressArchivePathHistory")
-
-        static func entries() -> [String] {
-            store.entries()
-        }
-
-        static func record(_ path: String) {
-            let normalizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
-            store.record(normalizedPath)
-        }
+        DialogLayout.formatMemoryBytes(bytes)
     }
 
     enum DialogPreferences {
