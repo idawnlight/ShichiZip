@@ -87,12 +87,10 @@ struct FileManagerLeasedArchiveMutationTarget {
     let lease: FileManagerArchiveOperationGate.Lease
 }
 
-/// Pairs the current archive with an operation-gate lease so a background read keeps the gate busy,
-/// letting `closeLevel`'s drain wait for it instead of hard-blocking on `close()`. The lease is
-/// optional so the read still proceeds when the archive is already closing.
+/// Keeps the archive alive for a background read so `closeLevel` can drain before `close()`.
 struct FileManagerLeasedArchive {
     let archive: SZArchive
-    let lease: FileManagerArchiveOperationGate.Lease?
+    let lease: FileManagerArchiveOperationGate.Lease
 }
 
 struct FileManagerArchiveFileFingerprint: Equatable {
@@ -105,16 +103,15 @@ struct FileManagerArchiveFileFingerprint: Equatable {
     {
         let standardizedURL = url.standardizedFileURL
         guard let attributes = try? fileManager.attributesOfItem(atPath: standardizedURL.path),
+              let fileSize = attributes[.size] as? UInt64,
               let modificationDate = attributes[.modificationDate] as? Date
         else {
             return nil
         }
 
-        let fileSize = (attributes[.size] as? NSNumber)?.uint64Value ?? 0
-        let fileNumber = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value
         return FileManagerArchiveFileFingerprint(fileSize: fileSize,
                                                  modificationDate: modificationDate,
-                                                 fileNumber: fileNumber)
+                                                 fileNumber: attributes[.systemFileNumber] as? UInt64)
     }
 
     func matchesCurrentFile(at url: URL,

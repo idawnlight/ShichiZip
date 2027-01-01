@@ -587,11 +587,17 @@ final class FileManagerPaneArchiveCoordinatorTests: XCTestCase {
 
         // The lease lives as long as `extraction`; keep it alive across the blocking check so the
         // assertion can't be defeated by early release of the carrier.
-        withExtendedLifetime(extraction) {
+        try withExtendedLifetime(extraction) {
             XCTAssertNotNil(extraction.archiveOperationLease,
                             "A prepared extraction must hold an operation-gate lease so close() waits for it")
             XCTAssertNil(coordinator.currentMutationTarget(),
                          "A held extraction lease must block concurrent in-place mutation targets")
+            XCTAssertThrowsError(try coordinator.currentArchiveForTest()) { error in
+                let busy = error as NSError
+                XCTAssertEqual(busy.domain, NSPOSIXErrorDomain)
+                XCTAssertEqual(busy.code, Int(EBUSY))
+                XCTAssertEqual(busy.userInfo[NSFilePathErrorKey] as? String, prepared.archivePath)
+            }
         }
     }
 
@@ -604,11 +610,24 @@ final class FileManagerPaneArchiveCoordinatorTests: XCTestCase {
         let leasedArchive = try coordinator.currentArchiveForTest()
 
         XCTAssertTrue(leasedArchive.archive === prepared.archive)
-        withExtendedLifetime(leasedArchive) {
-            XCTAssertNotNil(leasedArchive.lease,
-                            "Testing the current archive must hold an operation-gate lease so close() waits for it")
+        try withExtendedLifetime(leasedArchive) {
+            XCTAssertEqual(session.currentLevel?.operationGate.hasActiveLeases, true)
             XCTAssertNil(coordinator.currentMutationTarget(),
                          "A held test lease must block concurrent in-place mutation targets")
+            XCTAssertThrowsError(try coordinator.prepareExtraction(
+                of: prepared.entries,
+                emptySelectionMessage: "Select something",
+                to: URL(filePath: "/tmp/out", directoryHint: .isDirectory),
+                overwriteMode: .ask,
+                pathMode: .currentPaths,
+                password: nil,
+                preserveNtSecurityInfo: false,
+                eliminateDuplicates: false,
+                inheritDownloadedFileQuarantine: false,
+                quarantineSourceArchivePath: nil,
+            )) { error in
+                XCTAssertEqual((error as NSError).code, Int(EBUSY))
+            }
         }
     }
 
@@ -625,6 +644,8 @@ final class FileManagerPaneArchiveCoordinatorTests: XCTestCase {
         await level.operationGate.beginClosingAndWaitForLeases()
         defer { level.operationGate.cancelClosing() }
 
+        XCTAssertFalse(coordinator.supportsInPlaceMutation())
+        XCTAssertNil(coordinator.currentMutationTarget())
         XCTAssertThrowsError(try coordinator.currentArchiveForTest())
         XCTAssertThrowsError(
             try coordinator.prepareExtraction(

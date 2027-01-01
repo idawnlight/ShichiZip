@@ -51,6 +51,15 @@ struct FileManagerPaneTableModel {
     private let content: Content
     private let showsParentRow: Bool
 
+    var isArchiveContent: Bool {
+        if case .archive = content { return true }
+        return false
+    }
+
+    var realRows: Range<Int> {
+        (showsParentRow ? 1 : 0) ..< rowCount
+    }
+
     init(fileSystemItems: [FileSystemItem],
          showsParentRow: Bool)
     {
@@ -76,15 +85,6 @@ struct FileManagerPaneTableModel {
 
         let itemRow = row - (showsParentRow ? 1 : 0)
         return content.item(at: itemRow)
-    }
-
-    var isArchiveContent: Bool {
-        if case .archive = content { return true }
-        return false
-    }
-
-    var realRows: Range<Int> {
-        (showsParentRow ? 1 : 0) ..< rowCount
     }
 
     func hasSelectedItems(in selectedRowIndexes: IndexSet) -> Bool {
@@ -115,10 +115,6 @@ struct FileManagerPaneTableModel {
         }
     }
 
-    func selectedItems(in selectedRowIndexes: IndexSet) -> [FileManagerPaneItem] {
-        selectedRowIndexes.compactMap { item(at: $0) }
-    }
-
     func selectedRowsAndItems(in selectedRowIndexes: IndexSet,
                               excludingParent: Bool = false) -> [(row: Int, item: FileManagerPaneItem)]
     {
@@ -131,49 +127,54 @@ struct FileManagerPaneTableModel {
         }
     }
 
-    func selectedRealItems(in selectedRowIndexes: IndexSet) -> [FileManagerPaneItem] {
-        selectedItems(in: selectedRowIndexes).filter { item in
-            if case .parent = item {
-                return false
-            }
-            return true
-        }
-    }
-
-    func selectedSingleRealItem(in selectedRowIndexes: IndexSet) -> FileManagerPaneItem? {
-        let items = selectedRealItems(in: selectedRowIndexes)
-        guard items.count == 1 else { return nil }
-        return items[0]
-    }
-
     func selectedFileSystemItems(in selectedRowIndexes: IndexSet) -> [FileSystemItem] {
-        selectedItems(in: selectedRowIndexes).compactMap(\.fileSystemItem)
+        selectedRowIndexes.compactMap { item(at: $0)?.fileSystemItem }
     }
 
     func selectedArchiveItems(in selectedRowIndexes: IndexSet) -> [ArchiveItem] {
-        selectedItems(in: selectedRowIndexes).compactMap(\.archiveItem)
+        selectedRowIndexes.compactMap { item(at: $0)?.archiveItem }
     }
 
-    func archiveItemsForSelectionOrDisplayedItems(in selectedRowIndexes: IndexSet) -> [ArchiveItem] {
-        let selectedItems = selectedArchiveItems(in: selectedRowIndexes)
-        return selectedItems.isEmpty ? content.displayedArchiveItems : selectedItems
+    fileprivate func archiveItemsIfNoSelection(in selectedRowIndexes: IndexSet) -> [ArchiveItem] {
+        // A stale row is not an instruction to extract everything.
+        if let last = selectedRowIndexes.last, last >= realRows.lowerBound { return [] }
+        return content.displayedArchiveItems
     }
 }
 
 struct FileManagerPaneSelectionState {
     let tableModel: FileManagerPaneTableModel
     let selectedRowIndexes: IndexSet
+    let hasSelection: Bool
+    let realItemCount: Int
+    let singleRealItem: FileManagerPaneItem?
 
-    var items: [FileManagerPaneItem] {
-        tableModel.selectedItems(in: selectedRowIndexes)
+    init(tableModel: FileManagerPaneTableModel, selectedRowIndexes: IndexSet) {
+        self.tableModel = tableModel
+        self.selectedRowIndexes = selectedRowIndexes
+        hasSelection = tableModel.hasSelectedItems(in: selectedRowIndexes)
+        realItemCount = selectedRowIndexes.count(in: tableModel.realRows)
+        singleRealItem = realItemCount == 1 ? tableModel.firstRealItem(in: selectedRowIndexes) : nil
     }
 
-    var realItems: [FileManagerPaneItem] {
-        tableModel.selectedRealItems(in: selectedRowIndexes)
+    var fileSystemItemCount: Int {
+        tableModel.isArchiveContent ? 0 : realItemCount
     }
 
-    var singleRealItem: FileManagerPaneItem? {
-        tableModel.selectedSingleRealItem(in: selectedRowIndexes)
+    var archiveItemCount: Int {
+        tableModel.isArchiveContent ? realItemCount : 0
+    }
+
+    var hasFileSystemSelection: Bool {
+        fileSystemItemCount > 0
+    }
+
+    var hasArchiveSelection: Bool {
+        archiveItemCount > 0
+    }
+
+    var hasArchiveItemsForSelectionOrDisplayed: Bool {
+        hasArchiveSelection || !tableModel.archiveItemsIfNoSelection(in: selectedRowIndexes).isEmpty
     }
 
     var fileSystemItems: [FileSystemItem] {
@@ -181,9 +182,8 @@ struct FileManagerPaneSelectionState {
     }
 
     var singleFileSystemFile: FileSystemItem? {
-        let items = fileSystemItems
-        guard items.count == 1, !items[0].isDirectory else { return nil }
-        return items[0]
+        guard let item = singleRealItem?.fileSystemItem, !item.isDirectory else { return nil }
+        return item
     }
 
     var archiveItems: [ArchiveItem] {
@@ -191,26 +191,15 @@ struct FileManagerPaneSelectionState {
     }
 
     var archiveItemsForSelectionOrDisplayedItems: [ArchiveItem] {
-        tableModel.archiveItemsForSelectionOrDisplayedItems(in: selectedRowIndexes)
+        hasArchiveSelection ? archiveItems : tableModel.archiveItemsIfNoSelection(in: selectedRowIndexes)
     }
 
     var archiveCandidateURL: URL? {
-        guard fileSystemItems.count == 1,
-              let item = fileSystemItems.first,
-              !item.isDirectory
-        else {
-            return nil
-        }
-
-        return item.url
-    }
-
-    var filePaths: [String] {
-        fileSystemItems.map(\.url.path)
+        singleFileSystemFile?.url
     }
 
     var fileURLs: [URL] {
-        fileSystemItems.map(\.url.standardizedFileURL)
+        selectedRowIndexes.compactMap { tableModel.item(at: $0)?.fileSystemItem?.url.standardizedFileURL }
     }
 
     func rowsAndItems(excludingParent: Bool = false) -> [(row: Int, item: FileManagerPaneItem)] {

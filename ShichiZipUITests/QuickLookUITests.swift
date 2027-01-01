@@ -1,87 +1,44 @@
 import XCTest
 
-/// Tests for Quick Look preview triggered from the file manager.
-///
-/// Launches with the Finder-like shortcut preset so Space triggers Quick Look.
-final class QuickLookUITests: ShichiZipUITestCase {
-    override var initialPreferences: [String: Any] {
-        [
-            "FileManagerShortcutPreset": 0,
-        ]
-    }
-
-    func testQuickLookOpensForFilesystemFile() throws {
-        let tempDir = try makeTemporaryDirectory(named: "QuickLook")
-        try createTextFile(at: tempDir.appendingPathComponent("preview.txt"), content: "Quick Look content")
-
-        navigateLeftPane(to: tempDir.path)
-
+extension AutoRefreshUITests {
+    func checkPreview(of name: String, stagedContent: String? = nil) throws {
         let table = leftPaneTable
-        XCTAssertTrue(table.waitForExistence(timeout: 10))
-
-        let fileCell = table.cells.staticTexts["preview.txt"]
-        XCTAssertTrue(fileCell.waitForExistence(timeout: 5))
-        fileCell.click()
-
-        // Trigger Quick Look with Space (Finder-like preset)
+        let item = table.cells.staticTexts[name]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.click()
+        let baseline = app.windows.allElementsBoundByIndex.map(\.title)
+        let temporaryRoot = try XCTUnwrap(app.launchEnvironment["SHICHIZIP_UI_TEST_DIRECTORY"])
+        let root = URL(fileURLWithPath: temporaryRoot, isDirectory: true)
+        func previewDirectories() throws -> [URL] {
+            try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasPrefix("7zQ") }
+        }
+        XCTAssertTrue(try previewDirectories().isEmpty)
         table.typeKey(" ", modifierFlags: [])
-
-        // QLPreviewPanel is a separate window; wait for any second window
-        // or a panel-like element to appear.
-        let panelPredicate = NSPredicate(format: "count > 1")
-        let windowsExpectation = XCTNSPredicateExpectation(predicate: panelPredicate,
-                                                           object: app.windows)
-        let panelAppeared = XCTWaiter().wait(for: [windowsExpectation], timeout: 5) == .completed
-
-        // Require the preview panel to appear; app.runningForeground alone is not enough.
-        XCTAssertTrue(panelAppeared,
-                      "Quick Look panel did not appear after Space on preview.txt")
-
-        // Dismiss with Space again
+        // The main table also contains the file name. Require a newly presented window
+        // with this exact item, not an arbitrary progress sheet or the existing table.
+        let opened = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+            let windows = app.windows.allElementsBoundByIndex
+            return windows.count > baseline.count && windows.contains { window in
+                !baseline.contains(window.title) && (window.title.contains(name) || window.label.contains(name)
+                    || window.staticTexts[name].exists)
+            }
+        }, object: nil)
+        wait(for: [opened], timeout: 10)
+        if let stagedContent {
+            let directories = try previewDirectories()
+            XCTAssertEqual(directories.count, 1)
+            let staged = try XCTUnwrap(directories.first).appendingPathComponent(name)
+            XCTAssertEqual(try Data(contentsOf: staged), Data(stagedContent.utf8))
+        } else {
+            XCTAssertTrue(try previewDirectories().isEmpty)
+        }
         app.typeKey(" ", modifierFlags: [])
-        usleep(500_000)
-
-        // App should still be running regardless
-        XCTAssertTrue(app.state == .runningForeground,
-                      "App should remain running after Quick Look toggle")
-    }
-
-    func testQuickLookForArchiveItem() throws {
-        let (archiveURL, _) = try makeTestArchive(named: "quicklookArchive",
-                                                  payloads: ["readme.txt": "Archive content for preview"])
-
-        navigateLeftPane(to: archiveURL.deletingLastPathComponent().path)
-
-        let table = leftPaneTable
-        XCTAssertTrue(table.waitForExistence(timeout: 10))
-
-        // Open the archive
-        let archiveCell = table.cells.staticTexts[archiveURL.lastPathComponent]
-        XCTAssertTrue(archiveCell.waitForExistence(timeout: 5))
-        archiveCell.doubleClick()
-
-        // Wait for archive to open
-        let pathField = leftPanePathField
-        let openPredicate = NSPredicate(format: "value CONTAINS %@", archiveURL.lastPathComponent)
-        let openExpectation = XCTNSPredicateExpectation(predicate: openPredicate, object: pathField)
-        wait(for: [openExpectation], timeout: 10)
-
-        // Select the item inside the archive
-        let entryCell = table.cells.staticTexts["readme.txt"]
-        XCTAssertTrue(entryCell.waitForExistence(timeout: 5))
-        entryCell.click()
-
-        // Trigger Quick Look with Space
-        table.typeKey(" ", modifierFlags: [])
-
-        // Allow extraction + preview time
-        usleep(2_000_000)
-
-        // Dismiss if open
-        app.typeKey(" ", modifierFlags: [])
-        usleep(500_000)
-
-        XCTAssertTrue(app.state == .runningForeground,
-                      "App should remain running after Quick Look on archive item")
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+            app.windows.allElementsBoundByIndex.map(\.title) == baseline && table.isHittable && item.isHittable
+        }, object: nil)
+        wait(for: [closed], timeout: 10)
+        XCTAssertTrue(try previewDirectories().isEmpty)
+        XCTAssertEqual(app.state, .runningForeground)
     }
 }

@@ -41,26 +41,35 @@ struct FileManagerNestedArchiveIdentity: Hashable {
     }
 }
 
-struct FileManagerNestedArchiveOpenSnapshot: Equatable {
+struct FileManagerNestedArchiveOpenSnapshot {
     let archiveIdentifier: ObjectIdentifier
     let identity: FileManagerNestedArchiveIdentity?
-    let isDirty: Bool
+    private let checkDirty: () -> Bool
+
+    init(archiveIdentifier: ObjectIdentifier,
+         identity: FileManagerNestedArchiveIdentity?,
+         isDirty: @escaping @autoclosure () -> Bool)
+    {
+        self.archiveIdentifier = archiveIdentifier
+        self.identity = identity
+        checkDirty = isDirty
+    }
+
+    /// Fingerprints require filesystem access; menu validation only needs identity.
+    var isDirty: Bool { checkDirty() }
 }
 
 enum FileManagerNestedArchiveConflictDetector {
     static func hasConflictingOpenInstance(for identity: FileManagerNestedArchiveIdentity,
                                            in snapshots: [FileManagerNestedArchiveOpenSnapshot]) -> Bool
     {
-        var matchingArchiveIdentifiers = Set<ObjectIdentifier>()
-        let conflictingInstanceCount = identity.isRoot ? 1 : 2
-
+        var firstMatch: ObjectIdentifier?
         for snapshot in snapshots where matches(snapshot.identity,
                                                 target: identity)
         {
-            matchingArchiveIdentifiers.insert(snapshot.archiveIdentifier)
-            if matchingArchiveIdentifiers.count >= conflictingInstanceCount {
-                return true
-            }
+            if identity.isRoot { return true }
+            if let firstMatch, firstMatch != snapshot.archiveIdentifier { return true }
+            firstMatch = snapshot.archiveIdentifier
         }
 
         return false
@@ -69,15 +78,7 @@ enum FileManagerNestedArchiveConflictDetector {
     static func hasDirtyOpenInstance(for identity: FileManagerNestedArchiveIdentity,
                                      in snapshots: [FileManagerNestedArchiveOpenSnapshot]) -> Bool
     {
-        for snapshot in snapshots where matches(snapshot.identity,
-                                                target: identity)
-        {
-            if snapshot.isDirty {
-                return true
-            }
-        }
-
-        return false
+        snapshots.contains { matches($0.identity, target: identity) && $0.isDirty }
     }
 
     private static func matches(_ candidate: FileManagerNestedArchiveIdentity?,

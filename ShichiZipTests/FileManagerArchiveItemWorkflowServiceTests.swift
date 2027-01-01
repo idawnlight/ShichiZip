@@ -150,6 +150,36 @@ final class FileManagerArchiveItemWorkflowServiceTests: XCTestCase {
                                                                         session: SZOperationSession()))
     }
 
+    @MainActor
+    func testQuickLookCleanupRemovesOnlyStagedFilesAndPreservesTheLocalPreview() throws {
+        try skipIfAffectedByIsolatedDeinitTaskLocalRuntimeBug()
+        let root = try makeTemporaryDirectory(named: "preview-ownership")
+        let file = root.appending(component: "local.txt")
+        try Data("local".utf8).write(to: file)
+        let source = FileManagerQuickLookItemSource(frameOnScreen: .zero, transitionImage: nil)
+        let local = try FileManagerQuickLookPreparation.fileSystemPreview(for: [
+            FileManagerQuickLookFileSystemSelection(item: FileSystemItem(url: file), source: source),
+        ])
+        XCTAssertEqual(local.items.map(\.url), [file.standardizedFileURL])
+        XCTAssertTrue(local.temporaryDirectories.isEmpty)
+
+        let directory = try makeTemporaryDirectory(named: "staged-preview")
+        let staged = directory.appending(component: "readme.txt")
+        try Data("archived".utf8).write(to: staged)
+        let items = FileManagerQuickLookPreparation.archivePreviewItems(
+            for: [FileManagerQuickLookArchiveSelection(item: makeArchiveItem(index: 0, path: "readme.txt"), source: source)],
+            stagedFileURLs: [staged],
+        )
+        XCTAssertEqual(items.map(\.title), ["readme.txt"])
+        XCTAssertEqual(items.map(\.url), [staged])
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(items.first).url), Data("archived".utf8))
+
+        let pane = FileManagerPaneController()
+        pane.cleanupQuickLookTemporaryDirectories([directory] + local.temporaryDirectories)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(local.items.first).url), Data("local".utf8))
+    }
+
     func testStageQuickLookItemsSeparatesDuplicateArchivePaths() throws {
         let tempRoot = try makeTemporaryDirectory(named: "quick-look-duplicates")
         let archiveURL = tempRoot.appendingPathComponent("duplicates.tar")

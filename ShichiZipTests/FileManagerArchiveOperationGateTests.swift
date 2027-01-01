@@ -11,10 +11,13 @@ final class FileManagerArchiveOperationGateTests: XCTestCase {
     func testReportsActiveLeases() throws {
         let gate = FileManagerArchiveOperationGate()
         XCTAssertFalse(gate.hasActiveLeases)
+        XCTAssertTrue(gate.canStartOperation)
 
-        var firstLease: FileManagerArchiveOperationGate.Lease? = try XCTUnwrap(gate.acquireLease())
+        var firstLease: FileManagerArchiveOperationGate.Lease? = try XCTUnwrap(gate.acquireLease(requiringIdle: true))
         XCTAssertNotNil(firstLease)
         XCTAssertTrue(gate.hasActiveLeases)
+        XCTAssertFalse(gate.canStartOperation)
+        XCTAssertNil(gate.acquireLease(requiringIdle: true))
 
         var secondLease: FileManagerArchiveOperationGate.Lease? = try XCTUnwrap(gate.acquireLease())
         XCTAssertNotNil(secondLease)
@@ -22,9 +25,18 @@ final class FileManagerArchiveOperationGateTests: XCTestCase {
 
         firstLease = nil
         XCTAssertTrue(gate.hasActiveLeases)
+        XCTAssertNil(gate.acquireLease(requiringIdle: true))
 
         secondLease = nil
         XCTAssertFalse(gate.hasActiveLeases)
+        XCTAssertTrue(gate.canStartOperation)
+        XCTAssertNotNil(gate.acquireLease(requiringIdle: true))
+
+        gate.beginClosing()
+        XCTAssertFalse(gate.canStartOperation)
+        XCTAssertNil(gate.acquireLease(requiringIdle: true))
+        gate.cancelClosing()
+        XCTAssertTrue(gate.canStartOperation)
     }
 
     func testRejectsNewLeaseAfterClosingBegins() throws {

@@ -24,7 +24,7 @@ struct FileManagerPaneCapabilities {
 struct FileManagerPaneCommandState {
     let isInsideArchive: Bool
     let supportsInPlaceArchiveMutation: Bool
-    let hasCurrentArchive: Bool
+    let canStartArchiveOperation: Bool
     let canGoUp: Bool
     let canSelectVisibleItems: Bool
     let canDeselectSelection: Bool
@@ -35,25 +35,28 @@ extension FileManagerPaneCapabilities {
     init(selection: FileManagerPaneSelectionState,
          commandState: FileManagerPaneCommandState)
     {
-        let hasFileSystemSelection = !selection.fileSystemItems.isEmpty
-        let hasArchiveSelection = !selection.archiveItems.isEmpty
+        let hasFileSystemSelection = selection.hasFileSystemSelection
+        let hasArchiveSelection = selection.hasArchiveSelection
         let isInsideArchive = commandState.isInsideArchive
+        let canStartArchiveOperation = commandState.canStartArchiveOperation
         let supportsInPlaceArchiveMutation = commandState.supportsInPlaceArchiveMutation
+        let singleRealItem = selection.singleRealItem
+        let singleFileSystemFile = selection.singleFileSystemFile
 
-        self.init(canOpenSelection: !selection.items.isEmpty,
-                  canOpenSelectionInside: selection.realItems.count == 1,
-                  canOpenSelectionOutside: Self.canOpenOutside(selection.singleRealItem),
+        self.init(canOpenSelection: selection.hasSelection,
+                  canOpenSelectionInside: selection.realItemCount == 1,
+                  canOpenSelectionOutside: Self.canOpenOutside(singleRealItem),
                   canAddSelectedItemsToArchive: isInsideArchive ? supportsInPlaceArchiveMutation : hasFileSystemSelection,
-                  canExtractSelectionOrArchive: isInsideArchive ? !selection.archiveItemsForSelectionOrDisplayedItems.isEmpty : selection.archiveCandidateURL != nil,
-                  canTestArchiveSelection: isInsideArchive ? commandState.hasCurrentArchive : selection.archiveCandidateURL != nil,
-                  canCopySelection: isInsideArchive ? hasArchiveSelection : hasFileSystemSelection,
+                  canExtractSelectionOrArchive: isInsideArchive ? canStartArchiveOperation && selection.hasArchiveItemsForSelectionOrDisplayed : singleFileSystemFile != nil,
+                  canTestArchiveSelection: isInsideArchive ? canStartArchiveOperation : singleFileSystemFile != nil,
+                  canCopySelection: isInsideArchive ? canStartArchiveOperation && hasArchiveSelection : hasFileSystemSelection,
                   canMoveSelection: !isInsideArchive && hasFileSystemSelection,
-                  canRenameSelection: isInsideArchive ? supportsInPlaceArchiveMutation && selection.archiveItems.count == 1 : selection.fileSystemItems.count == 1,
+                  canRenameSelection: isInsideArchive ? supportsInPlaceArchiveMutation && selection.archiveItemCount == 1 : selection.fileSystemItemCount == 1,
                   canCreateFolderHere: isInsideArchive ? supportsInPlaceArchiveMutation : true,
                   canCreateFileHere: !isInsideArchive,
                   canDeleteSelection: isInsideArchive ? supportsInPlaceArchiveMutation && hasArchiveSelection : hasFileSystemSelection,
-                  canShowSelectedItemProperties: !selection.realItems.isEmpty,
-                  canCalculateSelectionHashes: selection.singleFileSystemFile != nil,
+                  canShowSelectedItemProperties: selection.realItemCount > 0,
+                  canCalculateSelectionHashes: singleFileSystemFile != nil,
                   canGoUp: commandState.canGoUp,
                   canSelectVisibleItems: commandState.canSelectVisibleItems,
                   canDeselectSelection: commandState.canDeselectSelection,
@@ -140,7 +143,7 @@ extension FileManagerPaneController {
             selectedArchiveCandidateURL: selection.archiveCandidateURL,
             selection: FileManagerPaneSelectionSnapshot(fileURLs: selection.fileURLs,
                                                         displayedNames: selectedItemNames(limit: 5),
-                                                        realItemCount: selection.realItems.count),
+                                                        realItemCount: selection.realItemCount),
             selectedSingleFileSystemFile: selectedSingleFileSystemFile.map {
                 FileManagerPaneSelectedFileSnapshot(url: $0.url,
                                                     name: $0.name)

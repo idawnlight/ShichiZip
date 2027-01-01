@@ -1,20 +1,11 @@
 import XCTest
 
-/// Tests for hash/checksum calculation and the details dialog.
-final class HashUITests: ShichiZipUITestCase {
-    /// Verifies the checksum submenu lists expected algorithms,
-    /// computes CRC-32, and checks the result in the details dialog.
-    func testHashSubmenuAndCRC32Result() throws {
-        let tempDir = try makeTemporaryDirectory(named: "hash")
-        // CRC-32 of "hash input" = E982ED18
-        try createTextFile(at: tempDir.appendingPathComponent("hashme.txt"), content: "hash input")
-
-        navigateLeftPane(to: tempDir.path)
-
+extension AutoRefreshUITests {
+    func checkChecksum(of name: String) {
         let table = leftPaneTable
         XCTAssertTrue(table.waitForExistence(timeout: 10))
 
-        let fileCell = table.cells.staticTexts["hashme.txt"]
+        let fileCell = table.cells.staticTexts[name]
         XCTAssertTrue(fileCell.waitForExistence(timeout: 5))
         fileCell.click()
 
@@ -49,6 +40,7 @@ final class HashUITests: ShichiZipUITestCase {
                       "Dialog should contain CRC-32 result \(expectedCRC), got: \(renderedText)")
 
         okButton.click()
+        waitForRemoval(dialog)
         XCTAssertTrue(app.state == .runningForeground)
     }
 }

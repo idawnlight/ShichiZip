@@ -131,6 +131,10 @@ enum FileManagerQuickLookPreparation {
                                      maxArchiveCombinedSize: UInt64,
                                      maxSolidArchiveSize: UInt64) throws
     {
+        guard !archiveHasActiveOperations else {
+            throw error(SZL10n.string("app.fileManager.quickLook.cannotPreviewArchive"))
+        }
+
         guard !archiveItems.isEmpty else {
             throw error(SZL10n.string("app.fileManager.quickLook.selectArchiveFiles"))
         }
@@ -157,10 +161,6 @@ enum FileManagerQuickLookPreparation {
             throw error(SZL10n.string("app.fileManager.quickLook.combinedSizeLimit",
                                       formattedByteCount(maxArchiveCombinedSize),
                                       formattedByteCount(combinedSize)))
-        }
-
-        guard !archiveHasActiveOperations else {
-            throw error(SZL10n.string("app.fileManager.quickLook.cannotPreviewArchive"))
         }
 
         if isSolidArchive {
@@ -238,7 +238,7 @@ enum FileManagerQuickLookPanePreparation {
         let archiveItems = archiveSelection.map(\.item)
         try FileManagerQuickLookPreparation.validateArchiveItems(archiveItems,
                                                                  archiveHasActiveOperations: archiveLevel.operationGate.hasActiveLeases,
-                                                                 isSolidArchive: archiveLevel.archive.isSolidArchive,
+                                                                 isSolidArchive: archiveLevel.isSolidArchive,
                                                                  archiveSizeProvider: {
                                                                      FileManagerQuickLookPreparation.archivePhysicalSize(reportedSize: archiveLevel.archive.archivePhysicalSize,
                                                                                                                          archivePath: archiveLevel.archivePath)

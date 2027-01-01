@@ -338,10 +338,12 @@ final class FileManagerPaneArchiveCoordinator {
             throw operationError(emptySelectionMessage)
         }
 
-        guard let context = currentExtractionContext(quarantineSourceArchivePath: quarantineSourceArchivePath) else {
-            throw operationError(SZL10n.string("app.fileManager.error.noArchiveOpen"))
-        }
-
+        let (level, lease) = try leaseCurrentLevelForOperation()
+        let context = FileManagerArchiveExtractionContext(archive: level.archive,
+                                                          allEntries: level.allEntries,
+                                                          hierarchy: level.hierarchy,
+                                                          currentSubdir: level.currentSubdir,
+                                                          quarantineSourceArchivePath: quarantineSourceArchivePath)
         guard var preparedExtraction = FileManagerArchiveExtraction.prepare(items: itemsToExtract,
                                                                             context: context,
                                                                             destinationURL: destinationURL,
@@ -355,27 +357,27 @@ final class FileManagerPaneArchiveCoordinator {
             throw operationError(SZL10n.string("app.fileManager.error.cannotExtractSelected"))
         }
 
-        guard let archiveOperationLease = archiveSession.currentLevel?.operationGate.acquireLease() else {
-            throw operationError(SZL10n.string("app.fileManager.error.noArchiveOpen"))
-        }
-        preparedExtraction.archiveOperationLease = archiveOperationLease
+        preparedExtraction.archiveOperationLease = lease
         return preparedExtraction
     }
 
     func currentArchiveForTest() throws -> FileManagerLeasedArchive {
-        guard let level = archiveSession.currentLevel, let lease = level.operationGate.acquireLease() else {
+        let (level, lease) = try leaseCurrentLevelForOperation()
+        return FileManagerLeasedArchive(archive: level.archive, lease: lease)
+    }
+
+    private func leaseCurrentLevelForOperation() throws -> (FileManagerArchiveLevel, FileManagerArchiveOperationGate.Lease) {
+        guard let level = archiveSession.currentLevel else {
             throw operationError(SZL10n.string("app.fileManager.error.noArchiveOpen"))
         }
-        return FileManagerLeasedArchive(archive: level.archive,
-                                        lease: lease)
+        guard let lease = level.operationGate.acquireLease(requiringIdle: true) else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EBUSY), userInfo: [NSFilePathErrorKey: level.archivePath])
+        }
+        return (level, lease)
     }
 
     private func currentDisplayPathPrefix() -> String {
         archiveSession.currentDisplayPathPrefix ?? host?.currentDirectory.path ?? FileManager.default.homeDirectoryForCurrentUser.path
-    }
-
-    private func currentExtractionContext(quarantineSourceArchivePath: String?) -> FileManagerArchiveExtractionContext? {
-        archiveSession.currentExtractionContext(quarantineSourceArchivePath: quarantineSourceArchivePath)
     }
 
     // MARK: - Reloads And Change Propagation

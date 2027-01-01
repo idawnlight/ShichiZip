@@ -347,8 +347,9 @@ enum FileManagerArchiveCommandSupport {
         try await ArchiveOperationRunner.run(operationTitle: SZL10n.string("progress.testing"),
                                              parentWindow: parentWindow)
         { session in
-            // Captured by value, so the lease is held for the whole test and released when done.
-            try leasedArchive.archive.test(with: session)
+            try withExtendedLifetime(leasedArchive.lease) {
+                try leasedArchive.archive.test(with: session)
+            }
         }
     }
 

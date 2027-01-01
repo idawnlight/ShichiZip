@@ -66,6 +66,7 @@
 "app.extract.createSeparateFolder" = "Create a separate destination folder";
 "app.extract.inheritQuarantine" = "Inherit quarantine from downloaded file (if applicable)";
 "app.extract.moveToTrash" = "Move compressed file to Trash after extraction";
+"app.extract.recoveryLocation" = "Check this folder for recovered files:\n%@";
 "app.extract.separateFolder" = "Separate folder:";
 
 "app.fileManager.action.addingFilesToArchive" = "Adding files to archive";

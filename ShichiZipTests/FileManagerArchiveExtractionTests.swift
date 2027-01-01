@@ -6,6 +6,83 @@
 import XCTest
 
 final class FileManagerArchiveExtractionTests: XCTestCase {
+    func testOpenArchiveInputKeepsPromptRowsAndRejectsAReopenedArchive() async throws {
+        let root = try makeTemporaryDirectory(named: "captured-selection")
+        let sources = [root.appending(component: "a.txt"), root.appending(component: "b.txt")]
+        for source in sources { try Data(source.lastPathComponent.utf8).write(to: source) }
+        let archiveURL = root.appending(component: "captured.7z")
+        try createArchive(at: archiveURL, from: sources)
+        let archive = SZArchive()
+        try archive.open(atPath: archiveURL.path, session: SZOperationSession())
+        defer { archive.close() }
+        let entries = try await FileManagerArchiveListing.itemsAsync(from: archive,
+                                                                     session: SZOperationSession(),
+                                                                     reopenBeforeListing: false)
+        let level = FileManagerArchiveLevel(
+            filesystemDirectory: root,
+            archivePath: archiveURL.path,
+            displayPathPrefix: archiveURL.path,
+            archive: archive,
+            operationGate: FileManagerArchiveOperationGate(),
+            allEntries: entries,
+            entryProperties: [],
+            currentSubdir: "",
+            temporaryDirectory: nil,
+            nestedIdentity: nil,
+            nestedWriteBackInfo: nil,
+        )
+        let table = FileManagerPaneTableModel(archiveItems: entries, showsParentRow: true)
+        let selection = FileManagerPaneSelectionState(tableModel: table, selectedRowIndexes: [1])
+        let input = try XCTUnwrap(FileManagerArchiveOperationInput(level: level, selection: selection, action: .copy))
+        XCTAssertEqual(input.items.map(\.name), entries.prefix(1).map(\.name))
+        XCTAssertEqual(input.sourceInfo.previewItems, input.items.map(\.name))
+        XCTAssertEqual(input.baseDirectoryURL, archiveURL.deletingLastPathComponent())
+        XCTAssertNil(input.suggestedExtractFolderName)
+        XCTAssertNoThrow(try input.validate(against: level))
+        XCTAssertThrowsError(try input.validate(against: nil))
+        XCTAssertThrowsError(try input.validate(against: level.replacingCurrentSubdir("other")))
+        let noSelection = FileManagerPaneSelectionState(tableModel: table, selectedRowIndexes: [])
+        XCTAssertNil(FileManagerArchiveOperationInput(level: level, selection: noSelection, action: .copy))
+        let extract = try XCTUnwrap(FileManagerArchiveOperationInput(level: level, selection: noSelection, action: .extract))
+        XCTAssertEqual(extract.items.map(\.index), entries.map(\.index))
+        XCTAssertEqual(input.items.count, 1)
+        XCTAssertEqual(extract.suggestedExtractFolderName, archiveURL.deletingPathExtension().lastPathComponent)
+        let parentOnly = FileManagerPaneSelectionState(tableModel: table, selectedRowIndexes: [0])
+        XCTAssertTrue(parentOnly.hasArchiveItemsForSelectionOrDisplayed)
+        XCTAssertEqual(parentOnly.archiveItemsForSelectionOrDisplayedItems.map(\.index), entries.map(\.index))
+        let stale = FileManagerPaneSelectionState(tableModel: table, selectedRowIndexes: [table.rowCount])
+        XCTAssertFalse(stale.hasArchiveItemsForSelectionOrDisplayed)
+        XCTAssertNil(FileManagerArchiveOperationInput(level: level, selection: stale, action: .extract))
+
+        func capabilities() -> FileManagerPaneCapabilities {
+            let state = FileManagerPaneCommandState(isInsideArchive: true, supportsInPlaceArchiveMutation: false,
+                                                    canStartArchiveOperation: level.operationGate.canStartOperation,
+                                                    canGoUp: true, canSelectVisibleItems: true, canDeselectSelection: true,
+                                                    canShowFoldersHistory: false)
+            return FileManagerPaneCapabilities(selection: selection, commandState: state)
+        }
+        XCTAssertTrue(capabilities().canCopySelection)
+        XCTAssertTrue(capabilities().canExtractSelectionOrArchive)
+        XCTAssertTrue(capabilities().canTestArchiveSelection)
+        try withExtendedLifetime(XCTUnwrap(level.operationGate.acquireLease())) {
+            XCTAssertFalse(capabilities().canCopySelection)
+            XCTAssertFalse(capabilities().canExtractSelectionOrArchive)
+            XCTAssertFalse(capabilities().canTestArchiveSelection)
+            XCTAssertNil(FileManagerArchiveOperationInput(level: level, selection: selection, action: .copy))
+            XCTAssertThrowsError(try extract.validate(against: level))
+        }
+        level.operationGate.beginClosing()
+        XCTAssertNil(FileManagerArchiveOperationInput(level: level, selection: selection, action: .extract))
+        XCTAssertThrowsError(try input.validate(against: level))
+        level.operationGate.cancelClosing()
+        XCTAssertNoThrow(try input.validate(against: level))
+
+        archive.close()
+        try archive.open(atPath: archiveURL.path, session: SZOperationSession())
+        XCTAssertThrowsError(try input.validate(against: level))
+        XCTAssertThrowsError(try extract.validate(against: level))
+    }
+
     func testEntryIndicesExpandDirectorySelections() {
         let directory = makeArchiveItem(index: 1,
                                         path: "payload/",
@@ -32,8 +109,10 @@ final class FileManagerArchiveExtractionTests: XCTestCase {
         let sibling = makeArchiveItem(index: 4,
                                       path: "payload/other.txt")
 
+        let entries = [nestedChild, sibling]
         let indices = FileManagerArchiveExtraction.entryIndices(for: [syntheticDirectory],
-                                                                allEntries: [nestedChild, sibling])
+                                                                allEntries: entries,
+                                                                hierarchy: ArchiveHierarchy(entries: entries))
 
         XCTAssertEqual(indices.map(\.intValue), [3])
     }
@@ -231,6 +310,119 @@ final class FileManagerArchiveExtractionTests: XCTestCase {
                                                                           toPath: destination.path,
                                                                           settings: SZExtractionSettings(),
                                                                           session: nil))
+    }
+
+    func testMaterializationUsesOffendingPathForInvalidOutputAndFinalPathForMissingOutput() throws {
+        let root = try makeTemporaryDirectory(named: "extraction-invalid-output")
+        let finalURL = root.appending(component: "output")
+        let materialization = try XCTUnwrap(try FileManagerExtractionMaterialization.prepareNewDestination(
+            finalURL: finalURL, publishRootIsDirectory: false,
+        ))
+        let outside = root.appending(component: "outside")
+        XCTAssertThrowsError(try materialization.publishedURL(for: outside)) {
+            let failure = $0 as NSError
+            XCTAssertEqual(failure.domain, NSCocoaErrorDomain)
+            XCTAssertEqual(failure.code, NSFileReadCorruptFileError)
+            XCTAssertEqual(failure.userInfo[NSFilePathErrorKey] as? String, outside.path)
+            XCTAssertNil(failure.userInfo[NSLocalizedDescriptionKey])
+        }
+        XCTAssertThrowsError(try materialization.finish(operationError: nil)) {
+            let failure = $0 as NSError
+            XCTAssertEqual(failure.domain, NSCocoaErrorDomain)
+            XCTAssertEqual(failure.code, NSFileNoSuchFileError)
+            XCTAssertEqual(failure.userInfo[NSFilePathErrorKey] as? String, finalURL.path)
+            XCTAssertNil(failure.userInfo[NSLocalizedDescriptionKey])
+        }
+    }
+
+    func testMaterializationRecoveryPreservesArchiveIssuesAndUnderlyingError() throws {
+        let root = try makeTemporaryDirectory(named: "extraction-recovery")
+        let materialization = try XCTUnwrap(try FileManagerExtractionMaterialization.prepareNewDestination(
+            finalURL: root.appending(component: "output"), publishRootIsDirectory: false,
+        ))
+        let partial = materialization.sidecarURL.appending(component: "partial")
+        try Data().write(to: partial)
+        let cause = NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))
+        let issue = SZArchiveUpdateIssue(stage: .extract, path: "partial", errorCode: EIO, message: nil)
+        let source = root.appending(component: "source.zip")
+        let operation = NSError(domain: SZArchiveErrorDomain, code: SZArchiveError.Code.partialFailure.rawValue, userInfo: [
+            NSFilePathErrorKey: source.path,
+            NSLocalizedFailureReasonErrorKey: "Unreadable entry.",
+            NSLocalizedRecoverySuggestionErrorKey: "Check the source archive.",
+            NSUnderlyingErrorKey: cause,
+            SZArchiveErrorIssuesKey: [issue],
+            SZArchiveErrorTotalIssueCountKey: NSNumber(value: UInt64(1)),
+            SZArchiveErrorIssuesTruncatedKey: false,
+        ])
+        do {
+            try materialization.finish(operationError: operation)
+            XCTFail("Missing publish root should leave recoverable output")
+        } catch {
+            let failure = error as NSError
+            XCTAssertEqual(failure.domain, operation.domain)
+            XCTAssertEqual(failure.code, operation.code)
+            XCTAssertEqual(failure.userInfo[NSFilePathErrorKey] as? String, source.path)
+            XCTAssertEqual(failure.localizedFailureReason, operation.localizedFailureReason)
+            XCTAssertEqual(failure.userInfo[NSUnderlyingErrorKey] as? NSError, cause)
+            XCTAssertEqual(failure.userInfo[SZArchiveErrorIssuesKey] as? [SZArchiveUpdateIssue], [issue])
+            XCTAssertEqual(failure.userInfo[SZArchiveErrorTotalIssueCountKey] as? UInt64, 1)
+            XCTAssertEqual(failure.userInfo[SZArchiveErrorIssuesTruncatedKey] as? Bool, false)
+            let location = try recoveredLocation(in: root, containing: "partial")
+            XCTAssertEqual(failure.localizedRecoverySuggestion, "Check the source archive.\n\n" + location)
+        }
+    }
+
+    func testMissingPublishRootReportsFinalPathEvenWhenOtherOutputIsRecoverable() throws {
+        let root = try makeTemporaryDirectory(named: "extraction-missing-root")
+        let finalURL = root.appending(component: "output")
+        let materialization = try XCTUnwrap(try FileManagerExtractionMaterialization.prepareNewDestination(
+            finalURL: finalURL, publishRootIsDirectory: false,
+        ))
+        try Data().write(to: materialization.sidecarURL.appending(component: "partial"))
+        do {
+            try materialization.finish(operationError: nil)
+            XCTFail("The expected output is missing despite the partial data")
+        } catch {
+            let failure = error as NSError
+            XCTAssertEqual(failure.domain, NSCocoaErrorDomain)
+            XCTAssertEqual(failure.code, NSFileNoSuchFileError)
+            XCTAssertEqual(failure.userInfo[NSFilePathErrorKey] as? String, finalURL.path)
+            let location = try recoveredLocation(in: root, containing: "partial")
+            XCTAssertTrue(try XCTUnwrap(failure.localizedRecoverySuggestion).hasSuffix(location))
+        }
+    }
+
+    func testMaterializationPublishFailureRetainsRenameErrorAndRecoverableOutput() throws {
+        let root = try makeTemporaryDirectory(named: "extraction-publish-error")
+        let finalURL = root.appending(component: "output")
+        let materialization = try XCTUnwrap(try FileManagerExtractionMaterialization.prepareNewDestination(
+            finalURL: finalURL, publishRootIsDirectory: false,
+        ))
+        try Data().write(to: materialization.publishRootURL)
+        try FileManager.default.createDirectory(at: finalURL, withIntermediateDirectories: false)
+        let operation = NSError(domain: SZArchiveErrorDomain, code: SZArchiveError.Code.partialFailure.rawValue)
+        do {
+            try materialization.finish(operationError: operation)
+            XCTFail("A file cannot replace a directory")
+        } catch {
+            let failure = error as NSError
+            XCTAssertEqual(failure.domain, NSPOSIXErrorDomain)
+            XCTAssertEqual(failure.code, Int(EISDIR))
+            XCTAssertEqual(failure.userInfo[NSFilePathErrorKey] as? String, finalURL.path)
+            XCTAssertEqual(failure.userInfo[NSUnderlyingErrorKey] as? NSError, operation)
+            let location = try recoveredLocation(in: root, containing: finalURL.lastPathComponent)
+            XCTAssertTrue(try XCTUnwrap(failure.localizedRecoverySuggestion).hasSuffix(location))
+        }
+    }
+
+    private func recoveredLocation(in root: URL, containing file: String) throws -> String {
+        // Preserve the supplied path spelling (e.g. /var rather than /private/var).
+        let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        let recovery = try XCTUnwrap(names.lazy.filter { !$0.hasPrefix(".") }.map { root.appending(component: $0) }
+            .first { FileManager.default.fileExists(atPath: $0.appending(component: file).path) })
+        let location = SZL10n.string("app.extract.recoveryLocation", recovery.path)
+        XCTAssertTrue(location.contains(recovery.path))
+        return location
     }
 
     func testRevealSelectionCollapsesNestedOutputsAndKeepsExternalPaths() {

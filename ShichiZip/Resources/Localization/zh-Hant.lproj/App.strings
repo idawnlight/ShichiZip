@@ -66,6 +66,7 @@
 "app.extract.createSeparateFolder" = "建立個別目的地資料夾";
 "app.extract.inheritQuarantine" = "繼承下載檔案的隔離屬性（若適用）";
 "app.extract.moveToTrash" = "解壓縮後將壓縮檔移到垃圾桶";
+"app.extract.recoveryLocation" = "請在以下資料夾中查看已保留的檔案：\n%@";
 "app.extract.separateFolder" = "個別資料夾：";
 
 "app.fileManager.action.addingFilesToArchive" = "正在將檔案加入壓縮檔";

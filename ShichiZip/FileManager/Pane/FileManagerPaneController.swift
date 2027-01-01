@@ -421,7 +421,7 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
     private func currentListViewLocation() -> FileManagerPaneListViewLocation {
         if let level = archiveSession.currentLevel {
             return FileManagerPaneListViewLocation(columns: FileManagerColumn.archiveColumns(entryProperties: level.entryProperties),
-                                                   folderTypeID: FileManagerViewPreferences.archiveListViewFolderTypeID(formatName: level.archive.formatName))
+                                                   folderTypeID: FileManagerViewPreferences.archiveListViewFolderTypeID(formatName: level.formatName))
         }
         return FileManagerPaneListViewLocation(columns: FileManagerColumn.fileSystemColumns,
                                                folderTypeID: FileManagerViewPreferences.fileSystemListViewFolderTypeID)
@@ -518,15 +518,15 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
     // MARK: - Command Capabilities
 
     var canQuickLookSelection: Bool {
-        !paneSelectionState.realItems.isEmpty
+        paneSelectionState.realItemCount > 0
     }
 
     var paneCommandState: FileManagerPaneCommandState {
         FileManagerPaneCommandState(isInsideArchive: isInsideArchive,
                                     supportsInPlaceArchiveMutation: supportsInPlaceArchiveMutation,
-                                    hasCurrentArchive: archiveSession.currentLevel != nil,
+                                    canStartArchiveOperation: archiveSession.currentLevel?.operationGate.canStartOperation == true,
                                     canGoUp: isInsideArchive || currentDirectory.path != currentDirectory.deletingLastPathComponent().path,
-                                    canSelectVisibleItems: numberOfRows(in: tableView) > (showsParentRow ? 1 : 0),
+                                    canSelectVisibleItems: !tableModel.realRows.isEmpty,
                                     canDeselectSelection: !tableView.selectedRowIndexes.isEmpty,
                                     canShowFoldersHistory: directoryCoordinator.hasRecentDirectoryHistory)
     }
@@ -811,7 +811,7 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
     }
 
     var selectedRealItemCount: Int {
-        paneSelectionState.realItems.count
+        paneSelectionState.realItemCount
     }
 
     // MARK: - Extraction Dialog State
@@ -926,10 +926,6 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
     }
 
     // MARK: - File System Selection
-
-    func selectedFilePaths() -> [String] {
-        paneSelectionState.filePaths
-    }
 
     func selectedFileURLs() -> [URL] {
         paneSelectionState.fileURLs
@@ -1174,6 +1170,27 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
         return false
     }
 
+    func archiveOperationInput(for action: FileManagerArchiveOperationInput.Action) -> FileManagerArchiveOperationInput? {
+        guard let currentArchiveLevel else { return nil }
+        return FileManagerArchiveOperationInput(level: currentArchiveLevel, selection: paneSelectionState, action: action)
+    }
+
+    func prepareExtraction(of input: FileManagerArchiveOperationInput,
+                           to destinationURL: URL) throws -> FileManagerPreparedExtraction
+    {
+        try input.validate(against: currentArchiveLevel)
+        return try archiveCoordinator.prepareExtraction(of: input.items,
+                                                        emptySelectionMessage: SZL10n.string("app.fileManager.error.noArchiveItemsToExtract"),
+                                                        to: destinationURL,
+                                                        overwriteMode: .ask,
+                                                        pathMode: .currentPaths,
+                                                        password: nil,
+                                                        preserveNtSecurityInfo: false,
+                                                        eliminateDuplicates: false,
+                                                        inheritDownloadedFileQuarantine: SZSettings.bool(.inheritDownloadedFileQuarantine),
+                                                        quarantineSourceArchivePath: currentArchiveLevel?.archivePath)
+    }
+
     func prepareExtraction(to destinationURL: URL,
                            overwriteMode: SZOverwriteMode = .ask,
                            pathMode: SZPathMode = .currentPaths,
@@ -1294,10 +1311,6 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
 
     private func selectedQuickLookRowsAndItems() -> [(row: Int, item: FileManagerPaneItem)] {
         paneSelectionState.rowsAndItems(excludingParent: true)
-    }
-
-    private func selectedRealPaneItems() -> [FileManagerPaneItem] {
-        paneSelectionState.realItems
     }
 
     func selectedFileSystemItems() -> [FileSystemItem] {
@@ -1539,7 +1552,7 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
 
     func showReadOnlyArchiveMutationAlert(action: String) {
         if let level = archiveSession.currentLevel,
-           level.operationGate.hasActiveLeases
+           !level.operationGate.canStartOperation
         {
             return
         }
@@ -1555,9 +1568,9 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
         }
 
         if let level = archiveSession.currentLevel,
-           !level.archive.canWrite
+           !level.canWrite
         {
-            let archiveFormat = level.archive.formatName ?? SZL10n.string("app.fileManager.alert.thisArchiveFormat")
+            let archiveFormat = level.formatName ?? SZL10n.string("app.fileManager.alert.thisArchiveFormat")
             szPresentMessage(title: SZL10n.string("app.fileManager.alert.actionNotAvailableTitle", action),
                              message: SZL10n.string("app.fileManager.alert.formatNoInPlaceUpdate", archiveFormat),
                              for: view.window)
@@ -1902,10 +1915,10 @@ extension FileManagerPaneController {
 extension FileManagerPaneController {
     func archiveCoordinationSnapshots() -> [FileManagerNestedArchiveOpenSnapshot] {
         archiveSession.coordinationSnapshots { level in
-            level.nestedWriteBackInfo.flatMap { writeBackInfo in
-                FileManagerArchiveFileFingerprint.captureIfPossible(for: URL(fileURLWithPath: level.archivePath).standardizedFileURL)
-                    .map { $0 != writeBackInfo.initialFingerprint }
-            } ?? false
+            guard let info = level.nestedWriteBackInfo else { return false }
+            let url = URL(filePath: level.archivePath, directoryHint: .notDirectory)
+            guard let current = FileManagerArchiveFileFingerprint.captureIfPossible(for: url) else { return false }
+            return current != info.initialFingerprint
         }
     }
 
