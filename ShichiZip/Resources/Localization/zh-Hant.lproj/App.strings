@@ -104,7 +104,6 @@
 "app.fileManager.enterFolderName" = "輸入資料夾名稱。";
 "app.fileManager.enterFullScreen" = "進入全螢幕";
 "app.fileManager.error.cannotExtractSelected" = "所選壓縮檔項目無法解壓縮。";
-"app.fileManager.error.fileAlreadyExists" = "名稱為「%@」的檔案已存在。";
 "app.fileManager.error.nestedArchiveDirty" = "這個內層壓縮檔已在另一個窗格或視窗中有尚未儲存的變更。再次開啟前，請先關閉該已修改的檔案。";
 "app.fileManager.error.nestedArchiveSyncFailed" = "無法同步內層壓縮檔，因為找不到其暫存檔。";
 "app.fileManager.error.noAppToOpen" = "沒有可用來開啟「%@」的應用程式。";
@@ -112,10 +111,6 @@
 "app.fileManager.error.noArchiveOpen" = "未開啟任何壓縮檔。";
 "app.fileManager.error.pathNotFound" = "路徑「%@」不存在。";
 "app.fileManager.error.selectArchiveItems" = "請先選取一或多個壓縮檔項目。";
-"app.fileManager.error.trashFailedFirstFailure" = "第一個失敗項目：「%@」：%@";
-"app.fileManager.error.trashFailedReason" = "無法將 %d/%d 個所選項目移到垃圾桶。";
-"app.fileManager.error.trashFailedTitle" = "無法將 %d 個項目移到垃圾桶。";
-"app.fileManager.error.unableToCreate" = "無法建立「%@」。";
 "app.fileManager.fileManager" = "檔案管理器";
 "app.fileManager.operationNotAvailable" = "操作無法使用";
 "app.fileManager.quickLook.cannotPreview" = "目前選取項目無法預覽。";
@@ -260,6 +255,7 @@
 "archive.cannotOpenEncryptedWrongPassword" = "無法開啟加密的壓縮檔「{0}」。密碼錯誤？";
 "archive.cannotOpenFileAsArchive" = "無法開啟壓縮檔「{0}」";
 "archive.cannotUpdateFile" = "無法更新檔案「{0}」。";
+"archive.fileAlreadyExists" = "名稱為「{0}」的檔案已存在。";
 
 "benchmark.memoryUsage" = "記憶體使用：";
 "benchmark.passes" = "輪數：";
@@ -282,6 +278,9 @@
 "compress.updateMode" = "更新模式：";
 "compress.wordSize" = "字組大小：";
 
+"delete.askFile" = "要刪除「{0}」嗎？";
+"delete.askFolder" = "要刪除「{0}」及其所有內容嗎？";
+"delete.askMultiple" = "要刪除 {0} 個所選項目嗎？";
 "delete.deleting" = "正在刪除…";
 
 "edit.deselectAll" = "取消全選";
@@ -289,6 +288,10 @@
 "extract.extractTo" = "解壓縮至：";
 "extract.overwriteMode" = "覆寫模式：";
 "extract.pathMode" = "路徑模式：";
+
+"fileop.copying" = "正在複製…";
+"fileop.moving" = "正在移動…";
+"fileop.renaming" = "正在重新命名…";
 
 "menu.calculateChecksum" = "計算雜湊值";
 

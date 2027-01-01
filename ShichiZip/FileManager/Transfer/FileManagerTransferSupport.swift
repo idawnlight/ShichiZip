@@ -997,39 +997,34 @@ final class FileManagerPaneTransferCoordinator {
         return sourceTableView.delegate as? any FileManagerPaneTransferSourceHost
     }
 
-    private func beginDroppedFileTransfer(_ urls: [URL],
-                                          to destinationDirectory: URL,
-                                          operation: NSDragOperation,
-                                          sourceHost: (any FileManagerPaneTransferSourceHost)?,
-                                          host: any FileManagerPaneTransferHost)
+    func beginDroppedFileTransfer(_ urls: [URL],
+                                  to destinationDirectory: URL,
+                                  operation: NSDragOperation,
+                                  sourceHost: (any FileManagerPaneTransferSourceHost)?,
+                                  host: any FileManagerPaneTransferHost)
     {
         let operationTitle = operation == .move ? SZL10n.string("fileop.moving") : SZL10n.string("fileop.copying")
 
         Task { @MainActor [weak host, weak sourceHost] in
             guard let host else { return }
-            defer {
-                host.transferRefresh()
-                if operation == .move,
-                   let sourceHost,
-                   sourceHost.transferIdentity != host.transferIdentity
-                {
-                    sourceHost.transferRefresh()
-                }
-            }
-
             do {
-                try await ArchiveOperationRunner.run(operationTitle: operationTitle,
-                                                     parentWindow: host.transferLocation.presentationWindow,
-                                                     deferredDisplay: true)
+                defer {
+                    host.transferRefresh()
+                    if operation == .move, sourceHost?.transferIdentity != host.transferIdentity {
+                        sourceHost?.transferRefresh()
+                    }
+                }
+                _ = try await ArchiveOperationRunner.run(operationTitle: operationTitle,
+                                                         parentWindow: host.transferLocation.presentationWindow,
+                                                         deferredDisplay: true)
                 { session in
                     try FileOperationFileSystemTransfer.perform(urls,
                                                                 to: destinationDirectory,
                                                                 operation: operation,
                                                                 session: session)
                 }
-
             } catch {
-                host.transferShowError(error)
+                if !szIsUserCancellation(error) { host.transferShowError(error) }
             }
         }
     }
@@ -1063,6 +1058,11 @@ final class FileManagerPaneTransferCoordinator {
                                                                                       targetSubdir: currentTarget.subdir)
 
             do {
+                defer {
+                    if operation == .move, sourceHost?.transferIdentity != host.transferIdentity {
+                        sourceHost?.transferRefresh()
+                    }
+                }
                 let outcome = try await ArchiveOperationRunner.run(
                     operationTitle: resolvedOperationTitle,
                     parentWindow: host.transferLocation.presentationWindow,
@@ -1081,12 +1081,6 @@ final class FileManagerPaneTransferCoordinator {
                 host.transferDidMutateArchive(targetSubdir: currentTarget.subdir,
                                               selectingPaths: selectionPaths,
                                               reopenBeforeListing: outcome.requiresReopenBeforeRefresh)
-                if operation == .move,
-                   let sourceHost,
-                   sourceHost.transferIdentity != host.transferIdentity
-                {
-                    sourceHost.transferRefresh()
-                }
                 if let committedError = outcome.committedError {
                     host.transferShowError(committedError)
                 }
@@ -1172,32 +1166,31 @@ final class FileManagerPaneTransferCoordinator {
 }
 
 enum FileOperationFileSystemTransfer {
+    @discardableResult
     static func perform(_ urls: [URL],
                         to destinationDirectory: URL,
                         operation: NSDragOperation,
-                        session: SZOperationSession) throws
+                        session: SZOperationSession) throws -> [URL]
     {
-        let standardizedURLs = urls.map(\.standardizedFileURL)
         let standardizedDestinationDirectory = destinationDirectory.standardizedFileURL
         let fileManager = FileManager.default
         let transferEngine = FileSystemTransferEngine(fileManager: fileManager)
+        var writtenURLs: [URL] = []
         var skipAll = false
         var overwriteAll = false
 
-        for (index, sourceURL) in standardizedURLs.enumerated() {
-            if session.shouldCancel() {
-                return
-            }
-
+        for (index, url) in urls.enumerated() {
+            guard !session.shouldCancel() else { throw CocoaError(.userCancelled) }
+            let sourceURL = url.standardizedFileURL
             let destinationFileURL = standardizedDestinationDirectory
-                .appendingPathComponent(sourceURL.lastPathComponent)
+                .appending(component: sourceURL.lastPathComponent, directoryHint: sourceURL.hasDirectoryPath ? .isDirectory : .notDirectory)
                 .standardizedFileURL
 
             if sourceURL == destinationFileURL {
                 continue
             }
 
-            let fraction = Double(index) / Double(standardizedURLs.count)
+            let fraction = Double(index) / Double(urls.count)
             session.reportProgressFraction(fraction)
             session.reportCurrentFileName(sourceURL.lastPathComponent)
 
@@ -1211,12 +1204,13 @@ enum FileOperationFileSystemTransfer {
                     return .skip
                 }
                 if !overwriteAll {
+                    let comparisonItems = overwriteComparisonItems(sourceURL: conflictingSourceURL,
+                                                                   destinationURL: conflictingDestinationURL,
+                                                                   fileManager: fileManager)
                     let request = SZOperationChoiceRequest(
                         style: .warning,
                         title: SZL10n.string("replace.confirmTitle"),
-                        message: overwritePromptMessage(sourceURL: conflictingSourceURL,
-                                                        destinationURL: conflictingDestinationURL,
-                                                        fileManager: fileManager),
+                        message: nil,
                         buttonTitles: [
                             SZL10n.string("common.yes"),
                             SZL10n.string("common.yesToAll"),
@@ -1226,6 +1220,8 @@ enum FileOperationFileSystemTransfer {
                         ],
                         defaultButtonIndex: 0,
                         cancelButtonIndex: 4,
+                        existingItem: comparisonItems.existing,
+                        replacementItem: comparisonItems.replacement,
                     )
                     let choice = session.requestChoice(request)
                     switch choice {
@@ -1245,81 +1241,58 @@ enum FileOperationFileSystemTransfer {
                 }
                 return .overwrite
             }
-            if outcome == .cancelled {
-                return
+            switch outcome {
+            case .completed, .partiallyCompleted:
+                writtenURLs.append(destinationFileURL)
+            case .unchanged, .incomplete:
+                continue
+            case .cancelled:
+                throw CocoaError(.userCancelled)
             }
         }
 
+        guard !session.shouldCancel() else { throw CocoaError(.userCancelled) }
         session.reportProgressFraction(1.0)
+        return writtenURLs
     }
 
-    private static func overwritePromptMessage(sourceURL: URL,
-                                               destinationURL: URL,
-                                               fileManager: FileManager) -> String
+    private static let fileSizeStyle = ByteCountFormatStyle(style: .file)
+    private static let exactFileSizeStyle = ByteCountFormatStyle(style: .file, includesActualByteCount: true)
+
+    static func overwriteComparisonItems(sourceURL: URL,
+                                         destinationURL: URL,
+                                         fileManager: FileManager = .default) -> (existing: SZFileComparisonItem, replacement: SZFileComparisonItem)
     {
         let sourceAttributes = try? fileManager.attributesOfItem(atPath: sourceURL.path)
         let destinationAttributes = try? fileManager.attributesOfItem(atPath: destinationURL.path)
-        let sourceSize = (sourceAttributes?[.size] as? NSNumber)?.uint64Value ?? 0
-        let destinationSize = (destinationAttributes?[.size] as? NSNumber)?.uint64Value ?? 0
+        let sourceSize = sourceAttributes?[.size] as? Int64
+        let destinationSize = destinationAttributes?[.size] as? Int64
+        var sourceSizeText = sourceSize.map(fileSizeStyle.format)
+        var destinationSizeText = destinationSize.map(fileSizeStyle.format)
+        if let sourceSize, let destinationSize, sourceSize != destinationSize, sourceSizeText == destinationSizeText {
+            sourceSizeText = sourceSize.formatted(exactFileSizeStyle)
+            destinationSizeText = destinationSize.formatted(exactFileSizeStyle)
+        }
         let sourceDate = sourceAttributes?[.modificationDate] as? Date
         let destinationDate = destinationAttributes?[.modificationDate] as? Date
         let dateFormatter = FileManagerViewPreferences.makeDateFormatter(dateStyle: .medium,
                                                                          timeStyle: .medium)
-        let modifiedTitle = SZL10n.string("column.modified")
-        let destinationDescription = replacementFileDescription(fileName: destinationURL.lastPathComponent,
-                                                                size: destinationSize,
-                                                                modifiedDate: destinationDate,
-                                                                modifiedTitle: modifiedTitle,
-                                                                dateFormatter: dateFormatter)
-        let sourceDescription = replacementFileDescription(fileName: sourceURL.lastPathComponent,
-                                                           size: sourceSize,
-                                                           modifiedDate: sourceDate,
-                                                           modifiedTitle: modifiedTitle,
-                                                           dateFormatter: dateFormatter)
-
-        return """
-        \(SZL10n.string("replace.alreadyContains"))
-
-        \(SZL10n.string("replace.wouldYouLike"))
-        \(destinationDescription)
-
-        \(SZL10n.string("replace.withThisOne"))
-        \(sourceDescription)
-        """
-    }
-
-    private static func replacementFileDescription(fileName: String,
-                                                   size: UInt64,
-                                                   modifiedDate: Date?,
-                                                   modifiedTitle: String,
-                                                   dateFormatter: DateFormatter) -> String
-    {
-        let bytesText = SZL10n.string("replace.bytes")
-            .replacingOccurrences(of: "{0}", with: NumberFormatter.localizedString(from: NSNumber(value: size), number: .decimal))
-        let modifiedText = modifiedDate.map { dateFormatter.string(from: $0) } ?? "—"
-
-        return """
-        \(fileName)
-        \(bytesText)  \(modifiedTitle): \(modifiedText)
-        """
+        let existing = SZFileComparisonItem(
+            path: destinationURL.path,
+            sizeText: destinationSizeText,
+            modifiedText: destinationDate.map { dateFormatter.string(from: $0) },
+        )
+        let replacement = SZFileComparisonItem(
+            path: sourceURL.path,
+            sizeText: sourceSizeText,
+            modifiedText: sourceDate.map { dateFormatter.string(from: $0) },
+        )
+        return (existing, replacement)
     }
 }
 
 @MainActor
 enum FileOperationTransferReveal {
-    static func reveal(itemNames: [String], in destinationDirectory: URL) {
-        let itemURLs = itemNames.map {
-            destinationDirectory.appendingPathComponent($0, isDirectory: false)
-        }.filter { FileManager.default.fileExists(atPath: $0.path) }
-
-        if itemURLs.isEmpty {
-            NSWorkspace.shared.selectFile(destinationDirectory.path,
-                                          inFileViewerRootedAtPath: destinationDirectory.deletingLastPathComponent().path)
-        } else {
-            reveal(outputURLs: itemURLs, in: destinationDirectory)
-        }
-    }
-
     static func reveal(outputURLs: [URL], in destinationDirectory: URL) {
         let urls = itemURLs(for: outputURLs, in: destinationDirectory)
         if !urls.isEmpty {

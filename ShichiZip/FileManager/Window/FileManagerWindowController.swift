@@ -923,8 +923,8 @@ class FileManagerWindowController: NSWindowController, NSWindowDelegate, NSUserI
                                                    to: destURL,
                                                    operation: dragOperation)
                 }
-                try await ArchiveOperationRunner.run(operationTitle: operationTitle,
-                                                     parentWindow: parentWindow)
+                let writtenURLs = try await ArchiveOperationRunner.run(operationTitle: operationTitle,
+                                                                       parentWindow: parentWindow)
                 { session in
                     try FileOperationFileSystemTransfer.perform(sourceURLs,
                                                                 to: destURL,
@@ -932,8 +932,7 @@ class FileManagerWindowController: NSWindowController, NSWindowDelegate, NSUserI
                                                                 session: session)
                 }
                 if destinationSelection.shouldRevealAfterTransfer {
-                    FileOperationTransferReveal.reveal(itemNames: sourceURLs.map(\.lastPathComponent),
-                                                       in: destURL)
+                    FileOperationTransferReveal.reveal(outputURLs: writtenURLs, in: destURL)
                 }
             } catch {
                 showErrorAlert(error)
@@ -953,39 +952,26 @@ class FileManagerWindowController: NSWindowController, NSWindowDelegate, NSUserI
         let snapshot = activePane.snapshot
         guard snapshot.capabilities.canCreateFolderHere else {
             if snapshot.isVirtualLocation, !snapshot.acceptsFilePaste {
-                activePane.showReadOnlyArchiveMutationAlert(action: "Creating folders")
+                activePane.showReadOnlyArchiveMutationAlert(action: SZL10n.string("app.fileManager.action.creatingFolders"))
             }
             return
         }
 
         guard let window else { return }
-        szBeginTextInput(on: window,
-                         title: SZL10n.string("create.folder"),
-                         message: SZL10n.string("app.fileManager.enterFolderName"),
-                         placeholder: SZL10n.string("create.newFolder"),
-                         confirmTitle: SZL10n.string("create.folder"))
-        { [weak self] value in
-            guard let name = value, !name.isEmpty else { return }
-            self?.activePane.createFolder(named: name)
-        }
+        FileManagerPaneMutationCommandSupport.beginCreateFolder(in: activePane, on: window)
     }
 
     @objc func createFile(_: Any?) {
+        let activePane = activePane
         guard activePane.snapshot.capabilities.canCreateFileHere else {
-            showUnsupportedOperationAlert("Creating files inside an open archive is not implemented yet.")
+            szPresentMessage(title: SZL10n.string("create.errorFile"),
+                             message: SZL10n.string("fileop.notSupportedForFolder"),
+                             for: window)
             return
         }
 
         guard let window else { return }
-        szBeginTextInput(on: window,
-                         title: SZL10n.string("create.file"),
-                         message: SZL10n.string("app.fileManager.enterFileName"),
-                         placeholder: SZL10n.string("create.newFile"),
-                         confirmTitle: SZL10n.string("create.file"))
-        { [weak self] value in
-            guard let name = value, !name.isEmpty else { return }
-            self?.activePane.createFile(named: name)
-        }
+        FileManagerPaneMutationCommandSupport.beginCreateFile(in: activePane, on: window)
     }
 
     @objc func deleteFiles(_: Any?) {

@@ -293,47 +293,96 @@ enum FileManagerTransferPathValidation {
             return false
         }
 
-        return Array(pathComponents.prefix(ancestorComponents.count)) == ancestorComponents
+        return pathComponents.starts(with: ancestorComponents)
     }
 }
 
-struct FileManagerTrashFailure {
-    let url: URL
-    let error: Error
+/// Add recovery information without replacing the native reason or the path of a failed child.
+func szFileOperationError(_ error: Error, fallbackURL: URL, recoverySuggestion: String,
+                          secondaryError: Error? = nil) -> NSError
+{
+    let primary = error as NSError
+    var info = primary.userInfo
+    if info[NSFilePathErrorKey] == nil, info[NSURLErrorKey] == nil {
+        info[NSFilePathErrorKey] = fallbackURL.path
+    }
+    if let suggestion = primary.localizedRecoverySuggestion, !suggestion.isEmpty {
+        if !suggestion.contains(recoverySuggestion) {
+            info[NSLocalizedRecoverySuggestionErrorKey] = suggestion + "\n\n" + recoverySuggestion
+        }
+    } else {
+        info[NSLocalizedRecoverySuggestionErrorKey] = recoverySuggestion
+    }
+    if let secondaryError {
+        if info[NSUnderlyingErrorKey] == nil {
+            info[NSUnderlyingErrorKey] = secondaryError as NSError
+        } else {
+            // NSError.underlyingErrors already includes the single NSUnderlyingErrorKey.
+            let others = info[NSMultipleUnderlyingErrorsKey] as? [NSError] ?? []
+            info[NSMultipleUnderlyingErrorsKey] = others + [secondaryError as NSError]
+        }
+    }
+    return NSError(domain: primary.domain, code: primary.code, userInfo: info)
 }
 
 enum FileManagerTrashOperation {
-    static func trashItems(at paths: [String],
+    private static let issueDetailLimit = 256 // Match SZUpdateDiagnostics.
+
+    @concurrent
+    static func trash(_ items: [FileSystemItem]) async -> NSError? {
+        trashItems(at: items.lazy.map(\.url.path))
+    }
+
+    static func trashItems(at paths: some Sequence<String>,
                            trashItem: (URL) throws -> Void = { url in
                                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-                           }) -> [FileManagerTrashFailure]
+                           }) -> NSError?
     {
-        var failures: [FileManagerTrashFailure] = []
+        var attemptedCount = 0
+        var cancelled = false
+        var issueCount: UInt64 = 0
+        var details: [(url: URL, error: NSError)] = []
         for path in paths {
-            let url = URL(fileURLWithPath: path)
+            attemptedCount += 1
+            let url = URL(filePath: path, directoryHint: .inferFromPath)
             do {
                 try trashItem(url)
             } catch {
-                failures.append(FileManagerTrashFailure(url: url, error: error))
+                if szIsUserCancellation(error) {
+                    cancelled = true
+                    continue
+                }
+                issueCount += 1
+                if details.count < issueDetailLimit { details.append((url, error as NSError)) }
             }
         }
-        return failures
-    }
+        guard let firstFailure = details.first else {
+            return cancelled ? CocoaError(.userCancelled) as NSError : nil
+        }
 
-    static func error(for failures: [FileManagerTrashFailure], attemptedCount: Int) -> NSError? {
-        guard let firstFailure = failures.first else { return nil }
+        let firstError = firstFailure.error
+        if attemptedCount == 1 {
+            guard firstError.userInfo[NSFilePathErrorKey] == nil, firstError.userInfo[NSURLErrorKey] == nil else { return firstError }
+            var info = firstError.userInfo
+            info[NSFilePathErrorKey] = firstFailure.url.path
+            return NSError(domain: firstError.domain, code: firstError.code, userInfo: info)
+        }
 
-        let firstError = firstFailure.error as NSError
-        return NSError(domain: NSCocoaErrorDomain,
-                       code: CocoaError.fileWriteUnknown.rawValue,
+        let issues = details.map { failure in
+            SZArchiveUpdateIssue(stage: .delete,
+                                 path: failure.url.path,
+                                 errorCode: Int32(truncatingIfNeeded: failure.error.code),
+                                 message: failure.error.localizedDescription)
+        }
+        return NSError(domain: firstError.domain,
+                       code: firstError.code,
                        userInfo: [
-                           NSLocalizedDescriptionKey: SZL10n.string("app.fileManager.error.trashFailedTitle", failures.count),
-                           NSLocalizedFailureReasonErrorKey: SZL10n.string("app.fileManager.error.trashFailedReason", failures.count, attemptedCount),
-                           NSLocalizedRecoverySuggestionErrorKey: SZL10n.string("app.fileManager.error.trashFailedFirstFailure",
-                                                                                firstFailure.url.lastPathComponent,
-                                                                                firstError.localizedDescription),
+                           NSLocalizedDescriptionKey: SZL10n.string("delete.errorDeleting"),
                            NSFilePathErrorKey: firstFailure.url.path,
                            NSUnderlyingErrorKey: firstError,
+                           SZArchiveErrorIssuesKey: issues,
+                           SZArchiveErrorTotalIssueCountKey: NSNumber(value: issueCount),
+                           SZArchiveErrorIssuesTruncatedKey: issueCount > issues.count,
                        ])
     }
 }

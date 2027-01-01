@@ -104,7 +104,6 @@
 "app.fileManager.enterFolderName" = "Enter folder name.";
 "app.fileManager.enterFullScreen" = "Enter Full Screen";
 "app.fileManager.error.cannotExtractSelected" = "The selected archive items cannot be extracted.";
-"app.fileManager.error.fileAlreadyExists" = "A file named \"%@\" already exists.";
 "app.fileManager.error.nestedArchiveDirty" = "This inner archive already has unsaved changes in another pane or window. Close that modified instance before opening it again.";
 "app.fileManager.error.nestedArchiveSyncFailed" = "The nested archive could not be synchronized because its temporary file is missing.";
 "app.fileManager.error.noAppToOpen" = "No application is available to open \"%@\".";
@@ -112,10 +111,6 @@
 "app.fileManager.error.noArchiveOpen" = "No archive is open.";
 "app.fileManager.error.pathNotFound" = "The path \"%@\" does not exist.";
 "app.fileManager.error.selectArchiveItems" = "Select one or more archive items first.";
-"app.fileManager.error.trashFailedFirstFailure" = "First failure: \"%@\": %@";
-"app.fileManager.error.trashFailedReason" = "%d of %d selected item(s) could not be moved to Trash.";
-"app.fileManager.error.trashFailedTitle" = "Could not move %d item(s) to Trash.";
-"app.fileManager.error.unableToCreate" = "Unable to create \"%@\".";
 "app.fileManager.fileManager" = "File Manager";
 "app.fileManager.operationNotAvailable" = "Operation Not Available";
 "app.fileManager.quickLook.cannotPreview" = "The current selection cannot be previewed.";
@@ -260,6 +255,7 @@
 "archive.cannotOpenEncryptedWrongPassword" = "Cannot open encrypted archive \"{0}\". Wrong password?";
 "archive.cannotOpenFileAsArchive" = "Cannot open file \"{0}\" as archive";
 "archive.cannotUpdateFile" = "Cannot update file \"{0}\"";
+"archive.fileAlreadyExists" = "A file named \"{0}\" already exists.";
 
 "checksum.calculating" = "Calculating checksum…";
 
@@ -271,7 +267,14 @@
 "compress.createSFX" = "Create Windows SFX archive";
 "compress.solidBlockSize" = "Solid block:";
 
+"delete.askFile" = "Delete \"{0}\"?";
+"delete.askFolder" = "Delete \"{0}\" and all of its contents?";
+"delete.askMultiple" = "Delete {0} selected items?";
 "delete.deleting" = "Deleting…";
+
+"fileop.copying" = "Copying…";
+"fileop.moving" = "Moving…";
+"fileop.renaming" = "Renaming…";
 
 "progress.elapsedTime" = "Elapsed:";
 "progress.opening" = "Opening…";

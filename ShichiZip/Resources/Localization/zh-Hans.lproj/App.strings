@@ -104,7 +104,6 @@
 "app.fileManager.enterFolderName" = "请输入文件夹名。";
 "app.fileManager.enterFullScreen" = "进入全屏幕";
 "app.fileManager.error.cannotExtractSelected" = "所选压缩包项目无法解压。";
-"app.fileManager.error.fileAlreadyExists" = "名为「%@」的文件已存在。";
 "app.fileManager.error.nestedArchiveDirty" = "此内层压缩包在另一个窗格或窗口中有未保存的更改。请先关闭该修改中的实例再重新打开。";
 "app.fileManager.error.nestedArchiveSyncFailed" = "嵌套压缩包无法同步，因为其临时文件已丢失。";
 "app.fileManager.error.noAppToOpen" = "没有可用于打开「%@」的应用程序。";
@@ -112,10 +111,6 @@
 "app.fileManager.error.noArchiveOpen" = "没有打开的压缩包。";
 "app.fileManager.error.pathNotFound" = "路径「%@」不存在。";
 "app.fileManager.error.selectArchiveItems" = "请先选择一个或多个压缩包项目。";
-"app.fileManager.error.trashFailedFirstFailure" = "第一个失败项目：「%@」：%@";
-"app.fileManager.error.trashFailedReason" = "%d/%d 个选中项目无法移到废纸篓。";
-"app.fileManager.error.trashFailedTitle" = "无法将 %d 个项目移到废纸篓。";
-"app.fileManager.error.unableToCreate" = "无法创建「%@」。";
 "app.fileManager.fileManager" = "文件管理器";
 "app.fileManager.operationNotAvailable" = "操作不可用";
 "app.fileManager.quickLook.cannotPreview" = "当前选择无法预览。";
@@ -258,6 +253,7 @@
 "app.view.unifiedToolbarStyle" = "统一样式";
 
 "archive.cannotUpdateFile" = "无法更新文件「{0}」。";
+"archive.fileAlreadyExists" = "名为「{0}」的文件已存在。";
 
 "benchmark.passes" = "轮数：";
 
@@ -274,11 +270,18 @@
 "compress.createSFX" = "创建 Windows 自解压程序";
 "compress.solidBlockSize" = "固实分块：";
 
+"delete.askFile" = "删除「{0}」？";
+"delete.askFolder" = "删除「{0}」及其全部内容？";
+"delete.askMultiple" = "删除选中的 {0} 个项目？";
 "delete.deleting" = "正在删除…";
 
 "extract.eliminateDuplication" = "排除重复的根目录";
 "extract.overwriteMode" = "覆盖模式：";
 "extract.pathMode" = "路径模式：";
+
+"fileop.copying" = "正在复制…";
+"fileop.moving" = "正在移动…";
+"fileop.renaming" = "正在重命名…";
 
 "menu.openOutside" = "在外部打开";
 

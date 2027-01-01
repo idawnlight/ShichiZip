@@ -917,6 +917,176 @@ final class ModalDialogControllerTests: XCTestCase {
         }
     }
 
+    func testExclusiveRenameFallbackPreservesNativeDestinationConflictsAndRelativePaths() throws {
+        let directory = try makeTemporaryDirectory(named: "rename-fallback")
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("sub"), withIntermediateDirectories: false)
+        let existing = directory.appendingPathComponent("sub/existing.txt")
+        try Data("original".utf8).write(to: existing)
+        for code in [EXDEV, ENOTSUP] {
+            let source = directory.appendingPathComponent("source-\(code).txt")
+            let destination = directory.appendingPathComponent("sub/item-\(code).txt")
+            try Data("content".utf8).write(to: source)
+            let engine = FileSystemTransferEngine(renameItem: { _, _ in code })
+            XCTAssertThrowsError(try engine.renameWithoutReplacing(from: source, to: existing)) { error in
+                XCTAssertEqual((error as? CocoaError)?.code, .fileWriteFileExists)
+                XCTAssertEqual((error as NSError).userInfo[NSFilePathErrorKey] as? String, existing.path)
+                XCTAssertEqual((error as NSError).userInfo[NSURLErrorKey] as? URL, existing)
+            }
+            try engine.renameWithoutReplacing(from: source, to: destination)
+            XCTAssertEqual(try Data(contentsOf: destination), Data("content".utf8))
+        }
+        XCTAssertEqual(try Data(contentsOf: existing), Data("original".utf8))
+    }
+
+    func testTextInputCommitFailurePresentsChildErrorWithoutLosingTypedInput() throws {
+        let tempDir = try makeTemporaryDirectory(named: "rename-prompt")
+        let sourceURL = tempDir.appending(path: "source.txt", directoryHint: .notDirectory)
+        let existingURL = tempDir.appending(path: "existing name.txt", directoryHint: .notDirectory)
+        try Data("source".utf8).write(to: sourceURL)
+        try Data("existing".utf8).write(to: existingURL)
+
+        let parent = makeSheetParent()
+        defer { parent.close() }
+
+        var commitAttempts = 0
+        var completedValues: [String?] = []
+        szBeginTextInput(on: parent,
+                         title: "Rename",
+                         initialValue: "source.txt",
+                         confirmTitle: "Rename",
+                         requiresModification: true,
+                         selectStemOnly: true,
+                         onCommit: { candidate in
+                             commitAttempts += 1
+                             try FileSystemTransferEngine().renameWithoutReplacing(from: sourceURL, to: tempDir.appendingPathComponent(candidate))
+                         }) { committed in
+            completedValues.append(committed)
+        }
+
+        let renameSheet = try XCTUnwrap(parent.attachedSheet)
+        let renameController = try XCTUnwrap(renameSheet.windowController as? SZModalDialogController)
+        let root = try XCTUnwrap(renameSheet.contentView)
+        let field = try XCTUnwrap(findView(withIdentifier: "textInputPrompt.field", in: root) as? NSTextField)
+        let editor = try XCTUnwrap(field.currentEditor())
+        editor.string = "existing name.txt"
+        field.stringValue = "existing name.txt"
+        field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+
+        renameController.finish(withButtonIndex: 1)
+        XCTAssertEqual(commitAttempts, 1)
+        XCTAssertTrue(parent.attachedSheet === renameSheet, "Rename sheet must remain open on commit error")
+        XCTAssertTrue(renameSheet.isVisible)
+        let errorSheet = try XCTUnwrap(renameSheet.attachedSheet, "Error sheet must attach to the open Rename sheet")
+        XCTAssertTrue(errorSheet.isVisible)
+        XCTAssertTrue(completedValues.isEmpty)
+        let errorView = try XCTUnwrap(errorSheet.contentView)
+        let path = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.0", in: errorView) as? NSTextField)
+        XCTAssertEqual(path.stringValue, existingURL.path)
+        let title = try XCTUnwrap(findView(withIdentifier: "modal.title", in: errorView) as? NSTextField)
+        XCTAssertTrue(title.stringValue.contains(existingURL.lastPathComponent))
+        let text = collectTextFields(in: errorView).map(\.stringValue)
+        let conflict = CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: existingURL.path, NSURLErrorKey: existingURL])
+        let reason = try XCTUnwrap((conflict as NSError).localizedFailureReason)
+        XCTAssertTrue(text.contains { $0.contains(reason) })
+        XCTAssertFalse(text.contains { $0.contains(sourceURL.lastPathComponent) })
+
+        let errorController = try XCTUnwrap(errorSheet.windowController as? SZModalDialogController)
+        errorController.finish(withButtonIndex: 0)
+        XCTAssertNil(renameSheet.attachedSheet)
+        XCTAssertEqual(field.stringValue, "existing name.txt", "Typed filename must remain intact for editing")
+
+        editor.string = "renamed with space.txt"
+        field.stringValue = "renamed with space.txt"
+        field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+        renameController.finish(withButtonIndex: 1)
+
+        XCTAssertEqual(commitAttempts, 2)
+        XCTAssertEqual(completedValues, ["renamed with space.txt"])
+        XCTAssertNil(parent.attachedSheet)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("renamed with space.txt").path))
+    }
+
+    func testCreatePromptsRespectNavigationGenerationAndNativePathSemantics() throws {
+        try skipIfAffectedByIsolatedDeinitTaskLocalRuntimeBug()
+        let original = try makeTemporaryDirectory(named: "create-original")
+        let other = try makeTemporaryDirectory(named: "create-other")
+        let pane = FileManagerPaneController()
+        let parent = makeSheetParent()
+        parent.contentView = pane.view
+        defer { parent.close() }
+        XCTAssertTrue(pane.loadDirectory(original))
+
+        func submit(_ name: String) throws {
+            let prompt = try XCTUnwrap(parent.attachedSheet)
+            let root = try XCTUnwrap(prompt.contentView)
+            let field = try XCTUnwrap(findView(withIdentifier: "textInputPrompt.field", in: root) as? NSTextField)
+            field.stringValue = name
+            field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+            let controller = try XCTUnwrap(prompt.windowController as? SZModalDialogController)
+            controller.finish(withButtonIndex: 1)
+            XCTAssertNil(parent.attachedSheet)
+        }
+
+        FileManagerPaneMutationCommandSupport.beginCreateFile(in: pane, on: parent)
+        XCTAssertTrue(pane.loadDirectory(other))
+        XCTAssertTrue(pane.loadDirectory(original))
+        try submit("stale.txt")
+        for directory in [original, other] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("stale.txt").path))
+        }
+
+        FileManagerPaneMutationCommandSupport.beginCreateFolder(in: pane, on: parent)
+        try submit("nested")
+        FileManagerPaneMutationCommandSupport.beginCreateFile(in: pane, on: parent)
+        try submit("nested/item.txt")
+        XCTAssertEqual(try Data(contentsOf: original.appendingPathComponent("nested/item.txt")), Data())
+    }
+
+    func testFiveFileDeleteScrollsItsLongPreviewWithoutMovingTheButtons() throws {
+        try skipIfAffectedByIsolatedDeinitTaskLocalRuntimeBug()
+        let folder = try makeTemporaryDirectory(named: "delete-preview")
+        let names = ["a.txt"] + (1 ... 4).map { "item-\($0)-" + String(repeating: "x", count: 235) + ".txt" }
+        for name in names { try Data(name.utf8).write(to: folder.appending(component: name)) }
+        let pane = FileManagerPaneController()
+        let parent = makeSheetParent()
+        defer { parent.close() }
+        parent.contentView = pane.view
+        XCTAssertTrue(pane.loadDirectory(folder))
+        pane.selectAllItems()
+        XCTAssertEqual(pane.selectedFileSystemItems().map(\.name).sorted(), names)
+        pane.deleteSelection()
+        let sheet = try XCTUnwrap(parent.attachedSheet)
+        let root = try XCTUnwrap(sheet.contentView)
+        root.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(findView(withIdentifier: "modal.details", in: root) as? NSScrollView)
+        let document = try XCTUnwrap(scroll.documentView)
+        let value = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.0", in: document) as? NSTextField)
+        for name in names { XCTAssertTrue(value.stringValue.contains(name)) }
+        let cancel = try XCTUnwrap(findButton(withIdentifier: "modal.button.0", in: root))
+        let remove = try XCTUnwrap(findButton(withIdentifier: "modal.button.1", in: root))
+        let controls = [cancel, remove]
+        let frames = controls.map { $0.convert($0.bounds, to: root) }
+        let preview = scroll.convert(scroll.bounds, to: root)
+        XCTAssertEqual(preview.height, 240, accuracy: 1)
+        XCTAssertGreaterThan(document.bounds.height, scroll.contentSize.height)
+        for (button, frame) in zip(controls, frames) {
+            XCTAssertTrue(button.isEnabled)
+            XCTAssertFalse(button.isDescendant(of: scroll))
+            XCTAssertFalse(preview.intersects(frame))
+        }
+        let end = NSRect(x: 0, y: document.isFlipped ? document.bounds.maxY - 1 : 0, width: 1, height: 1)
+        let before = document.visibleRect
+        document.scrollToVisible(end)
+        root.layoutSubtreeIfNeeded()
+        XCTAssertNotEqual(document.visibleRect, before)
+        XCTAssertTrue(document.visibleRect.intersects(end))
+        XCTAssertEqual(controls.map { $0.convert($0.bounds, to: root) }, frames)
+        cancel.performClick(nil)
+        XCTAssertNil(parent.attachedSheet)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), names)
+        for name in names { XCTAssertEqual(try Data(contentsOf: folder.appending(component: name)), Data(name.utf8)) }
+    }
+
     private func makeSheetParent() -> NSWindow {
         let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 360),
                               styleMask: .titled, backing: .buffered, defer: false)

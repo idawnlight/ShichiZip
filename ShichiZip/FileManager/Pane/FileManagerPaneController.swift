@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class FileManagerPaneActivityState {
-    private var navigationGeneration = 0
+    private(set) var navigationGeneration = 0
     private var navigationTransitionToken: UUID?
     private var closePreparationTokens = Set<UUID>()
 
@@ -350,6 +350,10 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
 
     func isCurrentNavigation(_ generation: Int) -> Bool {
         activityState.isCurrentNavigation(generation)
+    }
+
+    var currentNavigationGeneration: Int {
+        activityState.navigationGeneration
     }
 
     func beginNavigationTransition(_ generation: Int) -> UUID? {
@@ -1015,18 +1019,6 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
             showErrorAlert(error)
             return false
         }
-    }
-
-    // MARK: - Creation Operations
-
-    func createFolder(named name: String) {
-        FileManagerPaneMutationCommandSupport.createFolder(named: name,
-                                                           in: self)
-    }
-
-    func createFile(named name: String) {
-        FileManagerPaneMutationCommandSupport.createFile(named: name,
-                                                         in: self)
     }
 
     // MARK: - Presentation State
