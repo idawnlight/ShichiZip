@@ -5,7 +5,7 @@
 
 #import "SZArchive.h"
 
-static inline void SZDispatchSyncOnMain(dispatch_block_t block) {
+static inline void SZDispatchSyncOnMain(NS_NOESCAPE dispatch_block_t block) {
     if ([NSThread isMainThread]) {
         block();
     } else {
@@ -27,6 +27,27 @@ static const CFTimeInterval SZOperationSnapshotMinimumInterval = 0.05;
 static const NSUInteger SZOperationIssueDetailLimit = 256;
 static SZOperationSessionFactory SZDefaultSessionFactory;
 
+@implementation SZOperationPasswordRequest
+
+- (instancetype)initWithTitle:(NSString*)title
+                      message:(NSString*)message
+                  archivePath:(NSString*)archivePath
+                    entryPath:(NSString*)entryPath
+                 initialValue:(NSString*)initialValue
+            retryAfterFailure:(BOOL)retryAfterFailure {
+    if ((self = [super init])) {
+        _title = [title copy];
+        _message = [message copy];
+        _archivePath = [archivePath copy];
+        _entryPath = [entryPath copy];
+        _initialValue = [initialValue copy];
+        _retryAfterFailure = retryAfterFailure;
+    }
+    return self;
+}
+
+@end
+
 @implementation SZMemoryLimitPromptResult
 
 - (instancetype)initWithSaveLimit:(BOOL)saveLimit
@@ -44,6 +65,21 @@ static SZOperationSessionFactory SZDefaultSessionFactory;
 
 @end
 
+@implementation SZFileComparisonItem
+
+- (instancetype)initWithPath:(NSString*)path
+                    sizeText:(NSString*)sizeText
+                modifiedText:(NSString*)modifiedText {
+    if ((self = [super init])) {
+        _path = [path copy];
+        _sizeText = [sizeText copy];
+        _modifiedText = [modifiedText copy];
+    }
+    return self;
+}
+
+@end
+
 @implementation SZOperationChoiceRequest
 
 - (instancetype)initWithStyle:(SZOperationPromptStyle)style
@@ -52,6 +88,24 @@ static SZOperationSessionFactory SZDefaultSessionFactory;
                  buttonTitles:(NSArray<NSString*>*)buttonTitles
            defaultButtonIndex:(NSInteger)defaultButtonIndex
             cancelButtonIndex:(NSInteger)cancelButtonIndex {
+    return [self initWithStyle:style
+                         title:title
+                       message:message
+                  buttonTitles:buttonTitles
+            defaultButtonIndex:defaultButtonIndex
+             cancelButtonIndex:cancelButtonIndex
+                  existingItem:nil
+               replacementItem:nil];
+}
+
+- (instancetype)initWithStyle:(SZOperationPromptStyle)style
+                        title:(NSString*)title
+                      message:(NSString*)message
+                 buttonTitles:(NSArray<NSString*>*)buttonTitles
+           defaultButtonIndex:(NSInteger)defaultButtonIndex
+            cancelButtonIndex:(NSInteger)cancelButtonIndex
+                 existingItem:(SZFileComparisonItem*)existingItem
+              replacementItem:(SZFileComparisonItem*)replacementItem {
     const NSInteger buttonCount = (NSInteger)buttonTitles.count;
     if (buttonCount == 0
         || defaultButtonIndex < 0
@@ -66,9 +120,11 @@ static SZOperationSessionFactory SZDefaultSessionFactory;
         _style = style;
         _title = [title copy];
         _message = [message copy];
-        _buttonTitles = [buttonTitles copy];
+        _buttonTitles = [[NSArray alloc] initWithArray:buttonTitles copyItems:YES];
         _defaultButtonIndex = defaultButtonIndex;
         _cancelButtonIndex = cancelButtonIndex;
+        _existingItem = existingItem;
+        _replacementItem = replacementItem;
     }
     return self;
 }
@@ -397,50 +453,57 @@ static SZOperationSessionFactory SZDefaultSessionFactory;
     return [self newSnapshotWhileLocked];
 }
 
-- (BOOL)requestPasswordWithTitle:(NSString*)title
-                         message:(NSString*)message
-                    initialValue:(NSString*)initialValue
-                        password:(NSString* _Nullable* _Nullable)password {
-    [self prepareForUserInteraction];
+- (BOOL)performUserInteraction:(NS_NOESCAPE dispatch_block_t)interaction {
+    if ([self shouldCancel]) {
+        return NO;
+    }
 
+    [self prepareForUserInteraction];
+    @try {
+        SZDispatchSyncOnMain(^{
+            if (![self shouldCancel]) {
+                interaction();
+            }
+        });
+    } @finally {
+        [self finishUserInteraction];
+    }
+    return ![self shouldCancel];
+}
+
+- (BOOL)requestPassword:(SZOperationPasswordRequest*)request
+               password:(NSString* _Nullable* _Nullable)password {
     SZOperationPasswordRequestHandler handler = self.passwordRequestHandler;
     if (!handler) {
-        [self finishUserInteraction];
         return NO;
     }
 
     __block BOOL confirmed = NO;
     __block NSString* resolvedPassword = nil;
-    SZDispatchSyncOnMain(^{
+    BOOL completed = [self performUserInteraction:^{
         NSString* promptPassword = nil;
-        confirmed = handler(title, message, initialValue, &promptPassword);
+        confirmed = handler(request, &promptPassword);
         resolvedPassword = [promptPassword copy];
-    });
-
-    [self finishUserInteraction];
+    }];
 
     if (password) {
-        *password = resolvedPassword;
+        *password = completed && confirmed ? resolvedPassword : nil;
     }
-    return confirmed;
+    return completed && confirmed;
 }
 
 - (NSInteger)requestChoice:(SZOperationChoiceRequest*)request {
-    [self prepareForUserInteraction];
-
     SZOperationChoiceRequestHandler handler = self.choiceRequestHandler;
     if (!handler) {
-        [self finishUserInteraction];
         return request.cancelButtonIndex;
     }
 
     __block NSInteger choice = request.cancelButtonIndex;
-    SZDispatchSyncOnMain(^{
+    BOOL completed = [self performUserInteraction:^{
         choice = handler(request);
-    });
+    }];
 
-    [self finishUserInteraction];
-    if (choice < 0 || choice >= (NSInteger)request.buttonTitles.count) {
+    if (!completed || choice < 0 || choice >= (NSInteger)request.buttonTitles.count) {
         return request.cancelButtonIndex;
     }
     return choice;
@@ -449,22 +512,15 @@ static SZOperationSessionFactory SZDefaultSessionFactory;
 - (SZArchiveUpdateEncryption*)requestUpdateEncryptionForArchive:(NSString*)archivePath
                                               defaultEncryption:(SZEncryptionMethod)defaultEncryption {
     SZOperationUpdateEncryptionRequestHandler handler = self.updateEncryptionRequestHandler;
-    if (!handler || [self shouldCancel]) {
+    if (!handler) {
         return nil;
     }
 
-    [self prepareForUserInteraction];
     __block SZArchiveUpdateEncryption* selection = nil;
-    @try {
-        SZDispatchSyncOnMain(^{
-            if (![self shouldCancel]) {
-                selection = handler(archivePath, defaultEncryption);
-            }
-        });
-    } @finally {
-        [self finishUserInteraction];
-    }
-    return [self shouldCancel] ? nil : selection;
+    BOOL completed = [self performUserInteraction:^{
+        selection = handler(archivePath, defaultEncryption);
+    }];
+    return completed ? selection : nil;
 }
 
 - (SZMemoryLimitPromptResult*)requestMemoryLimitWithRequiredBytes:(uint64_t)requiredBytes
@@ -474,22 +530,15 @@ static SZOperationSessionFactory SZDefaultSessionFactory;
                                                          testMode:(BOOL)testMode
                                                      showRemember:(BOOL)showRemember {
     SZOperationMemoryLimitRequestHandler handler = self.memoryLimitRequestHandler;
-    if (!handler || [self shouldCancel]) {
+    if (!handler) {
         return nil;
     }
 
-    [self prepareForUserInteraction];
     __block SZMemoryLimitPromptResult* selection = nil;
-    @try {
-        SZDispatchSyncOnMain(^{
-            if (![self shouldCancel]) {
-                selection = handler(requiredBytes, currentLimitBytes, archivePath, filePath, testMode, showRemember);
-            }
-        });
-    } @finally {
-        [self finishUserInteraction];
-    }
-    return [self shouldCancel] ? nil : selection;
+    BOOL completed = [self performUserInteraction:^{
+        selection = handler(requiredBytes, currentLimitBytes, archivePath, filePath, testMode, showRemember);
+    }];
+    return completed ? selection : nil;
 }
 
 - (SZOperationSnapshot*)newSnapshotWhileLocked {

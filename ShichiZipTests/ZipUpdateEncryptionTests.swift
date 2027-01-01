@@ -87,7 +87,7 @@ final class ZipUpdateEncryptionTests: XCTestCase {
         let settings = SZExtractionSettings()
         settings.password = member.password
         let session = SZOperationSession()
-        session.passwordRequestHandler = { _, _, _, _ in
+        session.passwordRequestHandler = { _, _ in
             XCTFail("The expected password must decrypt \(member.path) without prompting", file: file, line: line)
             return false
         }
@@ -181,7 +181,7 @@ final class ZipUpdateEncryptionTests: XCTestCase {
             let source = try write(added.contents, named: added.path, under: fixture.root)
             var choices = 0
             let session = SZOperationSession()
-            session.passwordRequestHandler = { _, _, _, _ in
+            session.passwordRequestHandler = { _, _ in
                 XCTFail("The existing AES-\(keySize) record must be copied without requesting its password")
                 return false
             }
@@ -259,7 +259,7 @@ final class ZipUpdateEncryptionTests: XCTestCase {
             let sources = try updated.map { try write($0.contents, named: $0.path, under: fixture.root) }
             var choices = 0
             let session = SZOperationSession()
-            session.passwordRequestHandler = { _, _, _, _ in
+            session.passwordRequestHandler = { _, _ in
                 XCTFail("Copying old ZIP records must not request their read passwords")
                 return false
             }
@@ -292,8 +292,8 @@ final class ZipUpdateEncryptionTests: XCTestCase {
         ])
         defer { fixture.archive.close() }
         let readSession = SZOperationSession()
-        readSession.passwordRequestHandler = { _, message, _, password in
-            password?.pointee = (message?.contains("keep.txt") == true ? "keep-password" : "old-password") as NSString
+        readSession.passwordRequestHandler = { request, password in
+            password?.pointee = (request.entryPath == "keep.txt" ? "keep-password" : "old-password") as NSString
             return true
         }
         try fixture.archive.test(with: readSession)
@@ -471,7 +471,7 @@ final class ZipUpdateEncryptionTests: XCTestCase {
             XCTFail("Metadata-only ZIP mutations must preserve encryption without a write choice")
             return nil
         }
-        session.passwordRequestHandler = { _, _, _, _ in
+        session.passwordRequestHandler = { _, _ in
             XCTFail("Metadata-only ZIP mutations must not need the data passwords")
             return false
         }

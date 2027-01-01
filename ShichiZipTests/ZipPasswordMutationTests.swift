@@ -50,12 +50,12 @@ final class ZipPasswordMutationTests: XCTestCase {
 
         func session() -> SZOperationSession {
             let session = SZOperationSession()
-            session.passwordRequestHandler = { _, message, _, passwordPointer in
-                guard let path = self.passwords.keys.first(where: { message?.contains($0) == true }),
+            session.passwordRequestHandler = { request, passwordPointer in
+                guard let path = request.entryPath,
                       let password = self.passwords[path],
                       !self.requestedPaths.contains(path)
                 else {
-                    XCTFail("Unexpected password prompt: \(message ?? "")")
+                    XCTFail("Unexpected password prompt: \(request.entryPath ?? "")")
                     return false
                 }
                 self.requestedPaths.append(path)

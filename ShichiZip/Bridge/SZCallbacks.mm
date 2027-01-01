@@ -2,6 +2,9 @@
 
 #include "SZCallbacks.h"
 
+#include <algorithm>
+#include <climits>
+
 #import "../Utilities/SZObjCLog.h"
 
 static HRESULT SZHRESULTFromSystemError(DWORD systemError) {
@@ -180,6 +183,13 @@ static NSString* SZBuildMemoryLimitFailureReason(uint32_t requiredGB,
     return [lines componentsJoinedByString:@"\n"];
 }
 
+static NSString* SZFormatFileSize(const UInt64* size) {
+    if (!size)
+        return nil;
+    return [NSByteCountFormatter stringFromByteCount:(long long)std::min(*size, (UInt64)LLONG_MAX)
+                                          countStyle:NSByteCountFormatterCountStyleFile];
+}
+
 static NSString* SZFormatFileTime(const FILETIME* ft) {
     if (!ft)
         return nil;
@@ -270,6 +280,7 @@ static void SZReportAgentCurrentPath(SZOperationSession* session,
 SZOpenCallbackUI::SZOpenCallbackUI()
     : PasswordIsDefined(false)
     , PasswordWasAsked(false)
+    , RetryAfterWrongPassword(false)
     , TotalValue(0)
     , HasTotalValue(false)
     , UsesBytesProgress(false)
@@ -404,41 +415,26 @@ Z7_COM7F_IMF(SZFolderExtractCallback::AskOverwrite(
         return S_OK;
     case SZOverwriteModeAsk:
     default: {
-        __block Int32 result = NOverwriteAnswer::kYes;
-        NSString* existStr = existName ? ToNS(UString(existName)) : @"";
-        NSString* newStr = newName ? ToNS(UString(newName)) : @"";
-
-        NSMutableString* info = [NSMutableString string];
-        [info appendFormat:@"%@:\n%@", SZLocalizedString(@"replace.wouldYouLike"), existStr];
-        if (existSize) {
-            [info appendFormat:@"\n%@: %@", SZLocalizedString(@"column.size"),
-                [NSByteCountFormatter stringFromByteCount:(long long)*existSize
-                                               countStyle:NSByteCountFormatterCountStyleFile]];
-        }
-        NSString* existDateStr = SZFormatFileTime(existTime);
-        if (existDateStr) {
-            [info appendFormat:@"\n%@: %@", SZLocalizedString(@"column.modified"), existDateStr];
-        }
-        [info appendFormat:@"\n\n%@\n%@", SZLocalizedString(@"replace.withThisOne"), newStr];
-        if (newSize) {
-            [info appendFormat:@"\n%@: %@", SZLocalizedString(@"column.size"),
-                [NSByteCountFormatter stringFromByteCount:(long long)*newSize
-                                               countStyle:NSByteCountFormatterCountStyleFile]];
-        }
-        NSString* newDateStr = SZFormatFileTime(newTime);
-        if (newDateStr) {
-            [info appendFormat:@"\n%@: %@", SZLocalizedString(@"column.modified"), newDateStr];
-        }
-
+        Int32 result;
         NSInteger choice = 5;
         if (Session) {
+            SZFileComparisonItem* existing = [[SZFileComparisonItem alloc]
+                initWithPath:existName ? ToNS(UString(existName)) : @""
+                    sizeText:SZFormatFileSize(existSize)
+                modifiedText:SZFormatFileTime(existTime)];
+            SZFileComparisonItem* replacement = [[SZFileComparisonItem alloc]
+                initWithPath:newName ? ToNS(UString(newName)) : @""
+                    sizeText:SZFormatFileSize(newSize)
+                modifiedText:SZFormatFileTime(newTime)];
             SZOperationChoiceRequest* request = [[SZOperationChoiceRequest alloc]
                      initWithStyle:SZOperationPromptStyleWarning
                              title:SZLocalizedString(@"replace.confirmTitle")
-                           message:info
+                           message:nil
                       buttonTitles:@[ SZLocalizedString(@"common.yes"), SZLocalizedString(@"common.yesToAll"), SZLocalizedString(@"common.no"), SZLocalizedString(@"common.noToAll"), SZLocalizedString(@"replace.autoRename"), SZLocalizedString(@"common.cancel") ]
                 defaultButtonIndex:0
-                 cancelButtonIndex:5];
+                 cancelButtonIndex:5
+                      existingItem:existing
+                   replacementItem:replacement];
             choice = [Session requestChoice:request];
         }
         if (choice == 0)
@@ -546,7 +542,8 @@ Z7_COM7F_IMF(SZFolderExtractCallback::CryptoGetTextPassword(BSTR* pw)) {
         HRESULT hr = SZRequestOperationPassword(Session,
             Password,
             PasswordIsDefined,
-            ToNS(ArchivePath));
+            ToNS(ArchivePath),
+            RetryAfterWrongPassword);
         if (hr != S_OK)
             return hr;
     }

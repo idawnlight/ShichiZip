@@ -74,11 +74,18 @@ final class ZipUpdateEncryptionUITests: ShichiZipUITestCase {
         beginUpdate(fixture)
 
         enterUpdatePassword("must-not-be-used")
+        let reveal = app.checkBoxes["archiveUpdateEncryption.showPassword"]
+        reveal.click()
+        let plain = app.textFields["archiveUpdateEncryption.passwordPlain"]
+        XCTAssertTrue(plain.waitForExistence(timeout: 5))
+        XCTAssertEqual(plain.value as? String, "must-not-be-used")
         selectEncryption("None")
         let passwordField = app.secureTextFields.matching(identifier: "archiveUpdateEncryption.password").firstMatch
         XCTAssertTrue(passwordField.exists)
         XCTAssertFalse(passwordField.isEnabled)
-        XCTAssertFalse(app.checkBoxes.matching(identifier: "archiveUpdateEncryption.showPassword").firstMatch.isEnabled)
+        XCTAssertFalse(reveal.isEnabled)
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: plain)
+        wait(for: [hidden], timeout: 5)
         confirmUpdate()
         waitForOperationToFinish()
 

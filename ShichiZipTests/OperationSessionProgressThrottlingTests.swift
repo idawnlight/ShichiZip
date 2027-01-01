@@ -5,6 +5,11 @@
 
 import AppKit
 import XCTest
+#if SHICHIZIP_ZS_VARIANT
+    @testable import ShichiZip_ZS
+#else
+    @testable import ShichiZip
+#endif
 
 @MainActor
 final class OperationSessionChoiceRequestTests: XCTestCase {

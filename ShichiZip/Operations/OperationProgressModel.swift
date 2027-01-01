@@ -1,6 +1,15 @@
 import Foundation
 import Observation
 
+enum OperationIssueSeverity {
+    case warning, error
+
+    func summary(totalIssueCount: UInt64) -> String {
+        let key = self == .error ? "column.errors" : "column.warningFlags"
+        return SZL10n.labelValue(label: SZL10n.colonLabel(key), value: "\(totalIssueCount)")
+    }
+}
+
 @MainActor
 @Observable
 final class OperationProgressModel {

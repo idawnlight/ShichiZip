@@ -1,0 +1,1275 @@
+import AppKit
+import XCTest
+#if SHICHIZIP_ZS_VARIANT
+    @testable import ShichiZip_ZS
+#else
+    @testable import ShichiZip
+#endif
+
+@MainActor
+final class ModalDialogControllerTests: XCTestCase {
+    func testHistoryEditsSurviveCancelAndOpenReturnsOnlyTheSelectedURL() throws {
+        let entries = ["alpha", "bravo", "charlie"].map { FileManager.default.temporaryDirectory.appending(path: $0) }
+        let parent = makeSheetParent()
+        defer { parent.close() }
+
+        func present(_ urls: [URL], action: (NSTableView, NSTextField, NSView) throws -> Void) throws -> FoldersHistoryWindowController.Result {
+            let history = FoldersHistoryWindowController(entries: urls)
+            defer { withExtendedLifetime(history) {} }
+            var result: FoldersHistoryWindowController.Result?
+            history.beginSheetModal(for: parent) { result = $0 }
+            let sheet = try XCTUnwrap(parent.attachedSheet)
+            defer { (sheet.windowController as? SZModalDialogController)?.cancelModalPresentation() }
+            let root = try XCTUnwrap(sheet.contentView)
+            let table = try XCTUnwrap(findView(withIdentifier: "foldersHistory.tableView", in: root) as? NSTableView)
+            let status = try XCTUnwrap(findView(withIdentifier: "foldersHistory.statusLabel", in: root) as? NSTextField)
+            XCTAssertEqual(table.numberOfRows, urls.count)
+            XCTAssertEqual(table.selectedRow, 0)
+            XCTAssertTrue(status.stringValue.hasPrefix("\(urls.count) "))
+            try action(table, status, root)
+            XCTAssertNil(parent.attachedSheet)
+            return try XCTUnwrap(result)
+        }
+
+        let edited = try present(entries) { table, status, root in
+            table.selectRowIndexes([1], byExtendingSelection: false)
+            try XCTUnwrap(findButton(withIdentifier: "foldersHistory.deleteButton", in: root)).performClick(nil)
+            XCTAssertEqual(table.numberOfRows, 2)
+            XCTAssertEqual(table.selectedRow, 1)
+            XCTAssertTrue(status.stringValue.hasPrefix("2 "))
+            try XCTUnwrap(findButton(withIdentifier: "modal.button.0", in: root)).performClick(nil)
+        }
+        XCTAssertNil(edited.selectedURL)
+        XCTAssertEqual(edited.updatedEntries, [entries[0], entries[2]].map(\.standardizedFileURL))
+
+        let opened = try present(edited.updatedEntries) { table, _, root in
+            table.selectRowIndexes([1], byExtendingSelection: false)
+            try XCTUnwrap(findButton(withIdentifier: "modal.button.1", in: root)).performClick(nil)
+        }
+        XCTAssertEqual(opened.selectedURL, entries[2].standardizedFileURL)
+        XCTAssertEqual(opened.updatedEntries, edited.updatedEntries)
+
+        let cleared = try present(edited.updatedEntries) { table, status, root in
+            let clear = try XCTUnwrap(findButton(withIdentifier: "foldersHistory.clearButton", in: root))
+            clear.performClick(nil)
+            XCTAssertEqual(table.numberOfRows, 0)
+            XCTAssertEqual(table.selectedRow, -1)
+            XCTAssertTrue(status.stringValue.hasPrefix("0 "))
+            XCTAssertFalse(clear.isEnabled)
+            XCTAssertFalse(try XCTUnwrap(findButton(withIdentifier: "foldersHistory.deleteButton", in: root)).isEnabled)
+            XCTAssertFalse(try XCTUnwrap(findButton(withIdentifier: "modal.button.1", in: root)).isEnabled)
+            try XCTUnwrap(findButton(withIdentifier: "modal.button.0", in: root)).performClick(nil)
+        }
+        XCTAssertNil(cleared.selectedURL)
+        XCTAssertEqual(cleared.updatedEntries, [])
+    }
+
+    func testZipUpdateEncryptionModalDefaultsFocusValidationAndPasswordVisibility() throws {
+        for method in [SZEncryptionMethod.none, .zipCrypto, .AES256] {
+            szAfterModalEvent {
+                do {
+                    let window = try XCTUnwrap(NSApp.modalWindow)
+                    let dialog = try XCTUnwrap(window.windowController as? SZModalDialogController)
+                    defer { dialog.cancelModalPresentation() }
+                    let root = try XCTUnwrap(window.contentView)
+                    let popup = try XCTUnwrap(self.findView(withIdentifier: "archiveUpdateEncryption.encryption", in: root) as? NSPopUpButton)
+                    let secure = try XCTUnwrap(self.findView(withIdentifier: "archiveUpdateEncryption.password", in: root) as? NSSecureTextField)
+                    let plain = try XCTUnwrap(self.findView(withIdentifier: "archiveUpdateEncryption.passwordPlain", in: root) as? NSTextField)
+                    let reveal = try XCTUnwrap(self.findButton(withIdentifier: "archiveUpdateEncryption.showPassword", in: root))
+                    let accept = try XCTUnwrap(self.findButton(withIdentifier: "modal.button.1", in: root))
+                    @MainActor
+                    func select(_ encryption: SZEncryptionMethod) {
+                        XCTAssertTrue(popup.selectItem(withTag: encryption.rawValue))
+                        XCTAssertTrue(popup.sendAction(popup.action, to: popup.target))
+                    }
+                    XCTAssertEqual(popup.selectedTag(), method.rawValue)
+                    XCTAssertEqual(secure.isEnabled, method != .none)
+                    XCTAssertEqual(reveal.isEnabled, method != .none)
+                    XCTAssertTrue(plain.isHidden)
+                    if method == .none {
+                        select(.AES256)
+                        XCTAssertTrue(secure.isEnabled && reveal.isEnabled)
+                    }
+                    XCTAssertNotNil(secure.currentEditor())
+                    XCTAssertTrue(window.firstResponder === secure.currentEditor())
+                    if method == .zipCrypto {
+                        accept.performClick(nil)
+                        let error = try XCTUnwrap(window.attachedSheet)
+                        XCTAssertTrue(error.sheetParent === window)
+                        try XCTUnwrap(error.windowController as? SZModalDialogController).cancelModalPresentation()
+                        XCTAssertNil(window.attachedSheet)
+                        XCTAssertTrue(NSApp.modalWindow === window)
+                    }
+                    secure.stringValue = "typed password"
+                    reveal.performClick(nil)
+                    XCTAssertEqual(plain.stringValue, "typed password")
+                    XCTAssertEqual(secure.stringValue, "")
+                    if method == .AES256 {
+                        select(.none)
+                        XCTAssertFalse(reveal.isEnabled || secure.isEnabled)
+                        XCTAssertTrue(plain.isHidden)
+                        XCTAssertEqual(plain.stringValue, "")
+                    }
+                    if method == .none {
+                        try XCTUnwrap(self.findButton(withIdentifier: "modal.button.0", in: root)).performClick(nil)
+                    } else {
+                        accept.performClick(nil)
+                    }
+                } catch {
+                    XCTFail("Missing ZIP update controls: \(error)")
+                    if NSApp.modalWindow != nil { NSApp.abortModal() }
+                }
+            }
+            let choice = ArchiveUpdateEncryptionDialog.runModal(forArchive: "fixture.zip", defaultEncryption: method)
+            if method == .none {
+                XCTAssertNil(choice)
+            } else {
+                let result = try XCTUnwrap(choice)
+                XCTAssertEqual(result.encryption, method == .AES256 ? .none : .zipCrypto)
+                XCTAssertEqual(result.password, method == .AES256 ? nil : "typed password")
+            }
+        }
+    }
+
+    func testErrorDialogShowsPOSIXReasonOnlyOnceForDirectAndWrappedErrors() throws {
+        let path = "/tmp/not-a-directory"
+        let posix = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTDIR), userInfo: [NSFilePathErrorKey: path])
+        let reason = posix.localizedFailureReason ?? posix.localizedDescription
+        let direct = szMakeErrorDialogController(for: posix)
+        defer { direct.window?.close() }
+        let root = try XCTUnwrap(direct.window?.contentView)
+        let title = try XCTUnwrap(findView(withIdentifier: "modal.title", in: root) as? NSTextField)
+        XCTAssertTrue(title.stringValue.contains(reason))
+        XCTAssertNil(findView(withIdentifier: "modal.message", in: root))
+        let pathLabel = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.0", in: root) as? NSTextField)
+        XCTAssertEqual(pathLabel.stringValue, path)
+
+        for outerReason: String? in [nil, ""] {
+            var info: [String: Any] = [NSFilePathErrorKey: path, NSUnderlyingErrorKey: posix]
+            info[NSLocalizedFailureReasonErrorKey] = outerReason
+            let wrapped = CocoaError(.fileWriteUnknown, userInfo: info)
+            let controller = szMakeErrorDialogController(for: wrapped)
+            defer { controller.window?.close() }
+            let content = try XCTUnwrap(controller.window?.contentView)
+            let message = try XCTUnwrap(findView(withIdentifier: "modal.message", in: content) as? NSTextField)
+            XCTAssertEqual(message.stringValue, reason)
+        }
+    }
+
+    func testErrorDialogOmitsSuggestionAlreadyInTitle() throws {
+        let error = NSError(domain: "test", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "E1 / S1",
+            NSLocalizedRecoverySuggestionErrorKey: "S1",
+        ])
+        let controller = szMakeErrorDialogController(for: error)
+        defer { controller.window?.close() }
+        let root = try XCTUnwrap(controller.window?.contentView)
+        XCTAssertNil(findView(withIdentifier: "modal.message", in: root))
+    }
+
+    func testStructuredErrorsBoundTheIssueListAndKeepItsLastRowReachable() throws {
+        let path = "/tmp/archives/failed.zip"
+        let issues = (0 ..< 30).map { index in
+            SZArchiveUpdateIssue(stage: .extract, path: "folder/\(index).txt", errorCode: 1, message: "E\(index)")
+        }
+        let error = NSError(domain: SZArchiveErrorDomain, code: SZArchiveError.Code.partialFailure.rawValue, userInfo: [
+            NSFilePathErrorKey: path,
+            SZArchiveErrorIssuesKey: issues,
+            SZArchiveErrorTotalIssueCountKey: NSNumber(value: UInt64(36)),
+            SZArchiveErrorIssuesTruncatedKey: true,
+            NSLocalizedFailureReasonErrorKey: "old reason",
+            NSLocalizedRecoverySuggestionErrorKey: "Retry after making more space.",
+        ])
+        let controller = szMakeErrorDialogController(for: error)
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let root = try XCTUnwrap(window.contentView)
+        root.layoutSubtreeIfNeeded()
+        let pathLabel = try XCTUnwrap(findView(withIdentifier: "errorDialog.subtitlePath", in: root) as? NSTextField)
+        XCTAssertEqual(pathLabel.stringValue, path)
+        XCTAssertTrue(pathLabel.isSelectable)
+        let suggestion = try XCTUnwrap(findView(withIdentifier: "modal.message", in: root) as? NSTextField)
+        XCTAssertEqual(suggestion.stringValue, "Retry after making more space.")
+        XCTAssertTrue(suggestion.isSelectable)
+        let count = try XCTUnwrap(findView(withIdentifier: "issueList.summary", in: root) as? NSTextField)
+        XCTAssertEqual(count.textColor, .systemRed)
+        XCTAssertTrue(count.stringValue.hasSuffix("36"))
+        let footer = try XCTUnwrap(findView(withIdentifier: "issueList.truncated", in: root) as? NSTextField)
+        XCTAssertTrue(footer.stringValue.hasSuffix("30 / 36"))
+        let scroll = try XCTUnwrap(findView(withIdentifier: "operationProgress.issues", in: root) as? NSScrollView)
+        let well = try XCTUnwrap(scroll.superview as? SZDetailsWellView)
+        XCTAssertTrue(well.isBordered)
+        XCTAssertFalse(suggestion.isDescendant(of: well))
+        XCTAssertEqual(well.frame.width, 420, accuracy: 0.5)
+        XCTAssertTrue(scroll.hasVerticalScroller)
+        XCTAssertEqual(scroll.frame.height, 230, accuracy: 0.5)
+        let document = try XCTUnwrap(scroll.documentView)
+        XCTAssertGreaterThan(document.frame.height, scroll.contentSize.height)
+        let first = try XCTUnwrap(findView(withIdentifier: "operationProgress.issue.0", in: document))
+        let last = try XCTUnwrap(findView(withIdentifier: "operationProgress.issue.29", in: document))
+        XCTAssertFalse(first.visibleRect.isEmpty)
+        let fields = collectTextFields(in: last)
+        XCTAssertEqual(fields.map(\.stringValue), ["folder/29.txt", "E29"])
+        XCTAssertTrue(fields.allSatisfy { $0.isSelectable && $0.lineBreakMode == .byWordWrapping })
+        last.scrollToVisible(last.bounds)
+        XCTAssertFalse(last.visibleRect.isEmpty)
+        let ok = try XCTUnwrap(findButton(withIdentifier: "modal.button.0", in: root))
+        XCTAssertTrue(window.defaultButtonCell === ok.cell)
+        XCTAssertFalse(ok.isDescendant(of: scroll))
+    }
+
+    func testCorruptArchiveOpenSeparatesFilenamePathAndReason() throws {
+        let url = try makeArchive(named: "corrupt")
+        try Data(contentsOf: url).dropLast().write(to: url)
+        do {
+            try SZArchive().open(atPath: url.path, session: nil)
+            XCTFail("A truncated 7z header must fail to open")
+        } catch {
+            let error = error as NSError
+            XCTAssertEqual(error.domain, SZArchiveErrorDomain)
+            XCTAssertEqual(error.code, SZArchiveError.Code.invalidArchive.rawValue)
+            XCTAssertEqual(error.userInfo[NSFilePathErrorKey] as? String, url.path)
+            let controller = szMakeErrorDialogController(for: error)
+            let window = try XCTUnwrap(controller.window)
+            defer { window.close() }
+            let root = try XCTUnwrap(window.contentView)
+            let title = try XCTUnwrap(findView(withIdentifier: "modal.title", in: root) as? NSTextField)
+            XCTAssertTrue(title.stringValue.contains(url.lastPathComponent))
+            XCTAssertFalse(title.stringValue.contains(url.deletingLastPathComponent().path))
+            let path = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.0", in: root) as? NSTextField)
+            XCTAssertEqual(path.stringValue, url.path)
+            XCTAssertTrue(path.isSelectable)
+            let reason = try XCTUnwrap(error.localizedFailureReason)
+            let message = try XCTUnwrap(findView(withIdentifier: "modal.message", in: root) as? NSTextField)
+            XCTAssertTrue(message.stringValue.contains(reason))
+            XCTAssertTrue(message.isSelectable)
+            XCTAssertNil(findView(withIdentifier: "errorDialog.subtitlePath", in: root))
+        }
+    }
+
+    func testAlertsAndPromptsKeepTheirFullSizeContentWithoutACloseButton() throws {
+        for style: SZDialogStyle in [.informational, .warning, .critical, .password, .prompt] {
+            let dialog = SZModalDialogController(style: style, title: "Message",
+                                                 actions: [SZDialogAction(title: "OK", roles: [.default, .cancel])])
+            let window = try XCTUnwrap(dialog.window)
+            defer { window.close() }
+            XCTAssertTrue(window.styleMask.contains([.titled, .fullSizeContentView]))
+            XCTAssertFalse(window.styleMask.contains(.closable))
+            XCTAssertNil(window.standardWindowButton(.closeButton))
+            XCTAssertEqual(window.titleVisibility, .hidden)
+            XCTAssertTrue(window.titlebarAppearsTransparent)
+        }
+    }
+
+    func testStandaloneFormClosesThroughItsCancelAction() throws {
+        try checkStandaloneClose {
+            SZModalDialogController(style: .form, title: "Add to Archive", actions: [
+                SZDialogAction(title: "Add", roles: .default),
+                SZDialogAction(title: "Cancel", roles: .cancel),
+            ])
+        }
+    }
+
+    private func checkStandaloneClose(_ makeDialog: () -> SZModalDialogController) throws {
+        for useShortcut in [false, true] {
+            let dialog = makeDialog()
+            let window = try XCTUnwrap(dialog.window)
+            defer { window.close() }
+            let content = try XCTUnwrap(window.contentView)
+            let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
+            let commandW = try keyEvent("w", code: 13, modifiers: .command, in: window)
+            var validated: [Int] = []
+            dialog.shouldFinishHandler = { index in
+                validated.append(index)
+                return true
+            }
+            szAfterModalEvent {
+                defer { dialog.cancelModalPresentation() }
+                XCTAssertTrue(NSApp.modalWindow === window)
+                XCTAssertNil(window.sheetParent)
+                XCTAssertTrue(window.styleMask.contains([.titled, .closable]))
+                XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
+                XCTAssertEqual(window.titleVisibility, .visible)
+                XCTAssertFalse(window.titlebarAppearsTransparent)
+                let closeFrame = close.convert(close.bounds, to: nil)
+                XCTAssertFalse(closeFrame.isEmpty)
+                XCTAssertFalse(closeFrame.intersects(content.convert(content.bounds, to: nil)))
+                if useShortcut {
+                    XCTAssertTrue(window.performKeyEquivalent(with: commandW))
+                } else {
+                    window.performClose(nil)
+                }
+                XCTAssertFalse(window.isVisible)
+            }
+            XCTAssertEqual(dialog.runModal(), dialog.cancelButtonIndex)
+            XCTAssertEqual(validated, [dialog.cancelButtonIndex])
+        }
+    }
+
+    func testTitlesUseTheirNaturalWidthUpToEachStylesMaximum() throws {
+        for style: SZDialogStyle in [.prompt, .critical, .form] {
+            let metrics = style.metrics
+            var medium = "Cannot open the selected archive"
+            while DialogLayout.measureLabelWidth(medium, size: metrics.titleFontSize, weight: .bold) <= metrics.baseColumnWidth {
+                medium += " file"
+            }
+            let singleLine = DialogLayout.makeLabel(medium, size: metrics.titleFontSize, weight: .bold).fittingSize.height
+            for title in ["Cannot open the selected archive", medium, medium + medium] {
+                let dialog = SZModalDialogController(style: style, title: title,
+                                                     actions: [SZDialogAction(title: "OK", roles: [.default, .cancel])])
+                defer { dialog.window?.close() }
+                let root = try XCTUnwrap(dialog.window?.contentView)
+                root.layoutSubtreeIfNeeded()
+                let label = try XCTUnwrap(findView(withIdentifier: "modal.title", in: root) as? NSTextField)
+                let natural = DialogLayout.measureLabelWidth(title, size: metrics.titleFontSize, weight: .bold)
+                let width = label.alignmentRect(forFrame: label.frame).width
+                XCTAssertLessThanOrEqual(width, metrics.maxColumnWidth + 0.5)
+                if natural <= metrics.maxColumnWidth {
+                    XCTAssertEqual(label.frame.height, singleLine, accuracy: 1, title)
+                    if natural <= metrics.baseColumnWidth {
+                        XCTAssertEqual(root.frame.width, metrics.minWidth, accuracy: 1)
+                    } else {
+                        XCTAssertGreaterThan(width, metrics.baseColumnWidth)
+                    }
+                } else {
+                    XCTAssertGreaterThan(label.frame.height, singleLine, title)
+                }
+            }
+        }
+    }
+
+    func testErrorProseAlwaysUsesAnUnboxedMessageAndOnlyLongTextScrolls() throws {
+        let reason = "The operation could not be completed because there is not enough space on the destination volume."
+        let retry = "Choose a different destination or make more space available on this volume, and then try again."
+        for hasPath in [false, true] {
+            for lines in [1, 100] {
+                let explanation = Array(repeating: reason, count: lines).joined(separator: "\n")
+                var info: [String: Any] = [NSLocalizedDescriptionKey: "Cannot save the file",
+                                           NSLocalizedFailureReasonErrorKey: explanation,
+                                           NSLocalizedRecoverySuggestionErrorKey: retry]
+                if hasPath { info[NSFilePathErrorKey] = "/tmp/target.txt" }
+                let controller = szMakeErrorDialogController(for: NSError(domain: "test", code: 1, userInfo: info))
+                defer { controller.window?.close() }
+                let root = try XCTUnwrap(controller.window?.contentView)
+                let message = try XCTUnwrap(findView(withIdentifier: "modal.message", in: root) as? NSTextField)
+                XCTAssertEqual(message.stringValue, explanation + "\n\n" + retry)
+                XCTAssertTrue(message.isSelectable)
+                XCTAssertFalse(message.drawsBackground || message.isBordered || message.isBezeled)
+                let wells = detailWells(in: root)
+                XCTAssertEqual(wells.count, hasPath ? 1 : 0)
+                XCTAssertFalse(wells.contains { message.isDescendant(of: $0) })
+                if lines == 1 {
+                    XCTAssertGreaterThan(message.frame.height, 72)
+                    XCTAssertLessThanOrEqual(message.frame.height, 240)
+                    XCTAssertNil(message.enclosingScrollView)
+                } else {
+                    let scroll = try XCTUnwrap(message.enclosingScrollView)
+                    XCTAssertEqual(scroll.frame.height, 240, accuracy: 0.5)
+                    XCTAssertFalse(scroll.drawsBackground)
+                    XCTAssertEqual(scroll.borderType, .noBorder)
+                    XCTAssertGreaterThan(message.frame.height, scroll.contentSize.height)
+                    XCTAssertFalse(wells.contains { $0.isDescendant(of: scroll) })
+                }
+            }
+        }
+    }
+
+    func testMultilineDiagnosticsScrollWithoutMovingTheAction() throws {
+        let diagnostics = (1 ... 100).map { "E\($0)" }.joined(separator: "\n")
+        let error = NSError(domain: "test", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "A",
+            NSLocalizedFailureReasonErrorKey: diagnostics,
+        ])
+        let controller = szMakeErrorDialogController(for: error)
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let root = try XCTUnwrap(window.contentView)
+        let scroll = try XCTUnwrap(findScrollView(in: root))
+        let document = try XCTUnwrap(scroll.documentView)
+        XCTAssertGreaterThan(document.frame.height, scroll.contentSize.height)
+        let details = try XCTUnwrap(collectTextFields(in: document).first { $0.stringValue == diagnostics })
+        XCTAssertTrue(details.isSelectable)
+        let action = try XCTUnwrap(findButton(withIdentifier: "modal.button.0", in: root))
+        XCTAssertFalse(action.isDescendant(of: scroll))
+        XCTAssertTrue(root.bounds.contains(action.convert(action.bounds, to: root)))
+    }
+
+    func testLongSingleParagraphErrorWithPathKeepsPathVisibleAndBoundsDetailsViewport() throws {
+        let longReason = String(repeating: "Diagnostic detail token ", count: 180)
+        let path = "/tmp/corrupted-archive.zip"
+        let error = NSError(domain: SZArchiveErrorDomain, code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "Cannot open archive",
+            NSLocalizedFailureReasonErrorKey: longReason,
+            NSFilePathErrorKey: path,
+        ])
+        let controller = szMakeErrorDialogController(for: error)
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let root = try XCTUnwrap(window.contentView)
+        root.layoutSubtreeIfNeeded()
+
+        let scroll = try XCTUnwrap(findScrollView(in: root))
+        scroll.scrollerStyle = .legacy
+        root.layoutSubtreeIfNeeded()
+
+        XCTAssertFalse(scroll.drawsBackground)
+        XCTAssertEqual(scroll.borderType, .noBorder)
+        XCTAssertEqual(scroll.frame.height, 240, accuracy: 1.0)
+        let pathValue = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.0", in: root) as? NSTextField)
+        XCTAssertEqual(pathValue.stringValue, path)
+        XCTAssertGreaterThan(pathValue.frame.height, 12, "Path well must never collapse to 0pt")
+        XCTAssertFalse(pathValue.visibleRect.isEmpty)
+        XCTAssertFalse(pathValue.isDescendant(of: scroll))
+
+        let document = try XCTUnwrap(scroll.documentView)
+        XCTAssertGreaterThan(document.frame.height, scroll.contentSize.height)
+        XCTAssertEqual(document.frame.width, scroll.contentSize.width, accuracy: 1)
+        let reasonField = try XCTUnwrap(collectTextFields(in: document).first { $0.stringValue == longReason })
+        XCTAssertTrue(reasonField.isSelectable)
+        let width = reasonField.alignmentRect(forFrame: reasonField.frame).width
+        XCTAssertEqual(reasonField.preferredMaxLayoutWidth, width, accuracy: 1)
+        let expected = DialogLayout.makeWrappingLabel(longReason, maxWidth: width, size: SZDialogStyle.critical.metrics.messageFontSize, selectable: true)
+        XCTAssertGreaterThanOrEqual(reasonField.frame.height, expected.fittingSize.height - 1)
+        XCTAssertLessThan(width, scroll.frame.width)
+        XCTAssertGreaterThanOrEqual(document.frame.height, reasonField.alignmentRect(forFrame: reasonField.frame).height - 1)
+        let ok = try XCTUnwrap(findButton(withIdentifier: "modal.button.0", in: root))
+        XCTAssertFalse(ok.isDescendant(of: scroll))
+        XCTAssertTrue(root.bounds.contains(ok.convert(ok.bounds, to: root)))
+    }
+
+    func testOversizedErrorTitleAndDuplicateRecoveryArePreservedOnceInSelectableDetails() throws {
+        let description = String(repeating: "Could not open this archive. ", count: 180)
+        let message = "Try a different file."
+        let error = NSError(domain: "test", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: description,
+            NSLocalizedFailureReasonErrorKey: message,
+            NSLocalizedRecoverySuggestionErrorKey: message,
+        ])
+        let controller = szMakeErrorDialogController(for: error)
+        defer { controller.window?.close() }
+        let root = try XCTUnwrap(controller.window?.contentView)
+        let title = try XCTUnwrap(findView(withIdentifier: "modal.title", in: root) as? NSTextField)
+        XCTAssertEqual(title.stringValue, SZL10n.string("column.error"))
+        let scroll = try XCTUnwrap(findView(withIdentifier: "modal.messageScroll", in: root) as? NSScrollView)
+        let body = try XCTUnwrap(findView(withIdentifier: "modal.message", in: scroll) as? NSTextField)
+        XCTAssertTrue(detailWells(in: root).isEmpty)
+        XCTAssertTrue(body.isSelectable)
+        XCTAssertEqual(body.stringValue, description + "\n\n" + message)
+        XCTAssertEqual(scroll.frame.height, 240, accuracy: 0.5)
+    }
+
+    func testDetailsOnlyScrollWhenTheirMeasuredHeightExceedsTheViewport() throws {
+        for height: CGFloat in [239, 240, 241] {
+            let details = NSView()
+            details.heightAnchor.constraint(equalToConstant: height).isActive = true
+            let controller = SZModalDialogController(style: .warning, title: "Details", detailsView: details,
+                                                     actions: [SZDialogAction(title: "OK", roles: [.default, .cancel])])
+            defer { controller.window?.close() }
+            let root = try XCTUnwrap(controller.window?.contentView)
+            let scroll = findScrollView(in: root)
+            XCTAssertEqual(scroll != nil, height > 240)
+            XCTAssertEqual(details.frame.height, height, accuracy: 0.5)
+            if let scroll { XCTAssertEqual(scroll.frame.height, 240, accuracy: 0.5) }
+        }
+    }
+
+    func testUpdatedDetailUsesTheWholeColumnRatherThanTheInitialShortValueWidth() throws {
+        let well = SZDetailsWellView(rows: [SZDetailRow(label: "Size", value: "…", monospaced: true)], maxWidth: 440)
+        well.widthAnchor.constraint(equalToConstant: 440).isActive = true
+        let controller = SZModalDialogController(style: .informational, title: "Extract", detailsView: well,
+                                                 actions: [SZDialogAction(title: "OK", roles: [.default, .cancel])])
+        defer { controller.window?.close() }
+        let root = try XCTUnwrap(controller.window?.contentView)
+        let field = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.0", in: well) as? NSTextField)
+        let singleLineHeight = field.frame.height
+        well.setValue("123,456,789 bytes", forRowAt: 0)
+        root.layoutSubtreeIfNeeded()
+        XCTAssertEqual(field.frame.height, singleLineHeight, accuracy: 0.5)
+        XCTAssertEqual(field.preferredMaxLayoutWidth, field.alignmentRect(forFrame: field.frame).width, accuracy: 1)
+    }
+
+    func testFormAndTallFooterKeepTheirFittingHeightsOnASmallParent() throws {
+        let parent = makeSheetParent()
+        defer { parent.close() }
+        parent.setContentSize(NSSize(width: 480, height: 220))
+        let controls = NSView()
+        let footer = NSView()
+        NSLayoutConstraint.activate([
+            controls.heightAnchor.constraint(equalToConstant: 520),
+            footer.widthAnchor.constraint(equalToConstant: 120),
+            footer.heightAnchor.constraint(equalToConstant: 66),
+        ])
+        let controller = SZModalDialogController(style: .form, title: "Form",
+                                                 actions: [SZDialogAction(title: "OK", roles: [.default, .cancel])],
+                                                 accessoryView: controls, footerAccessoryView: footer)
+        let window = try XCTUnwrap(controller.window)
+        let root = try XCTUnwrap(window.contentView)
+        let size = root.frame.size
+        controller.beginSheetModal(for: parent) { _ in }
+        defer { controller.cancelModalPresentation() }
+        root.layoutSubtreeIfNeeded()
+        XCTAssertEqual(root.frame.size, size)
+        XCTAssertGreaterThan(size.height, parent.frame.height)
+        XCTAssertNil(findScrollView(in: root))
+        XCTAssertEqual(controls.frame.height, 520, accuracy: 0.5)
+        XCTAssertEqual(footer.superview?.frame.height ?? 0, 66, accuracy: 0.5)
+        XCTAssertTrue(root.bounds.contains(footer.convert(footer.bounds, to: root)))
+        let button = try XCTUnwrap(findButton(withIdentifier: "modal.button.0", in: root))
+        XCTAssertEqual(footer.convert(footer.bounds, to: root).midY, button.convert(button.bounds, to: root).midY, accuracy: 2)
+    }
+
+    func testSimpleValidationErrorStaysCompact() throws {
+        let controller = szMakeErrorDialogController(for: CompressDialogValidationError(message: "V1"))
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let root = try XCTUnwrap(window.contentView)
+        XCTAssertNil(findScrollView(in: root))
+        XCTAssertNil(findView(withIdentifier: "detailsWell.value.0", in: root))
+        XCTAssertNil(findView(withIdentifier: "errorDialog.subtitlePath", in: root))
+        XCTAssertNotNil(findView(withIdentifier: "modal.title", in: root))
+    }
+
+    func testFormModalDialogAndCapacityBarExposeStructuredPrimitives() throws {
+        let subtitle = NSTextField(labelWithString: "/tmp/archive")
+        let details = SZDetailsWellView(rows: [
+            SZDetailRow(label: "Archive:", value: "bundle.7z", monospaced: true),
+        ], maxWidth: 420)
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 80))
+        accessory.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            accessory.widthAnchor.constraint(equalToConstant: 420),
+            accessory.heightAnchor.constraint(equalToConstant: 80),
+        ])
+        let footer = NSButton(title: "Advanced Options…", target: nil, action: nil)
+
+        let controller = SZModalDialogController(
+            style: .form,
+            title: "Add to Archive",
+            message: nil,
+            subtitleView: subtitle,
+            detailsView: details,
+            actions: [
+                SZDialogAction(title: "Cancel", roles: .cancel),
+                SZDialogAction(title: "Compress", roles: .default),
+            ],
+            accessoryView: accessory,
+            footerAccessoryView: footer,
+            preferredFirstResponder: nil,
+        )
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let rootView = try XCTUnwrap(window.contentView)
+
+        XCTAssertTrue(subtitle.isDescendant(of: rootView))
+        XCTAssertTrue(details.isDescendant(of: rootView))
+        XCTAssertTrue(footer.isDescendant(of: rootView))
+        XCTAssertTrue(containsFooterSeparatorBox(in: rootView))
+
+        let compressButton = try XCTUnwrap(findButton(withIdentifier: "modal.button.1", in: rootView))
+        XCTAssertTrue(compressButton.isEnabled)
+        controller.setButtonEnabled(false, at: 1)
+        XCTAssertFalse(compressButton.isEnabled)
+
+        let capacityBar = SZCapacityBarView(frame: .zero)
+        capacityBar.configure(withUsedBytes: 2 << 30, limitBytes: 8 << 30, totalBytes: 16 << 30)
+        XCTAssertEqual(capacityBar.usedFraction, 0.125, accuracy: 0.001)
+        XCTAssertEqual(capacityBar.limitFraction, 0.5, accuracy: 0.001)
+        XCTAssertFalse(capacityBar.isExceedingLimit)
+        XCTAssertFalse(capacityBar.isInsufficientCapacity)
+
+        capacityBar.configure(withUsedBytes: 12 << 30, limitBytes: 8 << 30, totalBytes: 16 << 30)
+        XCTAssertTrue(capacityBar.isExceedingLimit)
+        XCTAssertFalse(capacityBar.isInsufficientCapacity)
+
+        capacityBar.configure(withUsedBytes: 20 << 30, limitBytes: 8 << 30, totalBytes: 16 << 30)
+        XCTAssertTrue(capacityBar.isExceedingLimit)
+        XCTAssertTrue(capacityBar.isInsufficientCapacity)
+
+        capacityBar.configure(withUsedBytes: 1000, limitBytes: 2000, totalBytes: 10000)
+        capacityBar.configure(withUsedBytes: 1001, limitBytes: 2001, totalBytes: 10000)
+        XCTAssertEqual(capacityBar.usedFraction, 0.1001)
+        XCTAssertEqual(capacityBar.limitFraction, 0.2001)
+    }
+
+    func testPasswordStyleAndSplitActionOrderingPreserveButtonTagsAndKeyboardRoles() throws {
+        let controller = SZModalDialogController(
+            style: .password,
+            title: "Confirm File Replace",
+            message: "Destination already contains a file with the same name.",
+            subtitleView: nil,
+            detailsView: nil,
+            actions: [
+                SZDialogAction(title: "Yes", roles: .default, order: 4),
+                SZDialogAction(title: "Yes to All", roles: [], order: 3),
+                SZDialogAction(title: "No", roles: [], order: 2),
+                SZDialogAction(title: "No to All", roles: [], order: 1),
+                SZDialogAction(title: "Auto Rename", roles: [], placement: .leading),
+                SZDialogAction(title: "Cancel", roles: .cancel, order: 0),
+            ],
+            accessoryView: nil,
+            footerAccessoryView: nil,
+            preferredFirstResponder: nil,
+        )
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let rootView = try XCTUnwrap(window.contentView)
+        rootView.layoutSubtreeIfNeeded()
+
+        let yesButton = try XCTUnwrap(findButton(withIdentifier: "modal.button.0", in: rootView))
+        let autoRenameButton = try XCTUnwrap(findButton(withIdentifier: "modal.button.4", in: rootView))
+        let cancelButton = try XCTUnwrap(findButton(withIdentifier: "modal.button.5", in: rootView))
+
+        XCTAssertTrue(window.defaultButtonCell === yesButton.cell)
+
+        let autoRenameX = autoRenameButton.convert(autoRenameButton.bounds, to: rootView).minX
+        let cancelX = cancelButton.convert(cancelButton.bounds, to: rootView).minX
+        let yesX = yesButton.convert(yesButton.bounds, to: rootView).minX
+        XCTAssertLessThan(autoRenameX, cancelX)
+        XCTAssertLessThan(cancelX, yesX)
+
+        var selectedIndices: [Int] = []
+        controller.shouldFinishHandler = { index in
+            selectedIndices.append(index)
+            return false
+        }
+        XCTAssertTrue(try window.performKeyEquivalent(with: keyEvent("\r", code: 36, in: window)))
+        XCTAssertTrue(try window.performKeyEquivalent(with: keyEvent("\u{1b}", code: 53, modifiers: .capsLock, in: window)))
+        XCTAssertTrue(try window.performKeyEquivalent(with: keyEvent(".", code: 47, modifiers: .command, in: window)))
+        window.cancelOperation(nil)
+        XCTAssertEqual(selectedIndices, [0, 5, 5, 5])
+    }
+
+    private func keyEvent(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                                       timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                       characters: characters, charactersIgnoringModifiers: characters,
+                                       isARepeat: false, keyCode: code))
+    }
+
+    func testPermanentDeleteUsesCancelAsDefaultAndPreservesExplicitConfirmResult() throws {
+        let parent = makeSheetParent()
+        defer { parent.close() }
+        for destructive in [true, false] {
+            var result: Bool?
+            szBeginConfirmation(on: parent, title: "Delete", message: "Delete the selection?",
+                                confirmTitle: "Delete", isDestructive: destructive) { result = $0 }
+            let sheet = try XCTUnwrap(parent.attachedSheet)
+            let root = try XCTUnwrap(sheet.contentView)
+            let cancel = try XCTUnwrap(findButton(withIdentifier: "modal.button.0", in: root))
+            let confirm = try XCTUnwrap(findButton(withIdentifier: "modal.button.1", in: root))
+            defer { (sheet.windowController as? SZModalDialogController)?.cancelModalPresentation() }
+            XCTAssertFalse(cancel.hasDestructiveAction)
+            XCTAssertEqual(confirm.hasDestructiveAction, destructive)
+            let defaultButton = try XCTUnwrap(sheet.defaultButtonCell?.controlView as? NSButton)
+            XCTAssertTrue(defaultButton === (destructive ? cancel : confirm))
+            defaultButton.performClick(nil)
+            XCTAssertEqual(result, !destructive)
+            XCTAssertNil(parent.attachedSheet)
+        }
+        var confirmed = false
+        szBeginConfirmation(on: parent, title: "Delete", message: "Delete the selection?", confirmTitle: "Delete",
+                            isDestructive: true) { confirmed = $0 }
+        let root = try XCTUnwrap(parent.attachedSheet?.contentView)
+        try XCTUnwrap(findButton(withIdentifier: "modal.button.1", in: root)).performClick(nil)
+        XCTAssertTrue(confirmed)
+    }
+
+    func testSheetRejectsReentrantFinishAndCompletesOnceWithFirstAcceptedAction() throws {
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        parent.isRestorable = false
+        parent.isReleasedWhenClosed = false
+        parent.makeKeyAndOrderFront(nil)
+        defer { parent.close() }
+        let controller = SZModalDialogController(style: .form, title: "archive.7z", actions: [
+            SZDialogAction(title: "A", roles: .default),
+            SZDialogAction(title: "B", roles: .cancel),
+        ])
+        let window = try XCTUnwrap(controller.window)
+        var validated: [Int] = []
+        controller.shouldFinishHandler = { [weak controller] index in
+            validated.append(index)
+            if index == 0 { controller?.finish(withButtonIndex: 1) }
+            return index == 0
+        }
+        let completed = expectation(description: "completion")
+        completed.assertForOverFulfill = true
+        controller.beginSheetModal(for: parent) { [weak controller] index in
+            XCTAssertEqual(index, 0)
+            controller?.finish(withButtonIndex: 1)
+            completed.fulfill()
+        }
+        _ = try window.performKeyEquivalent(with: keyEvent("w", code: 13, modifiers: .command, in: window))
+        XCTAssertTrue(validated.isEmpty)
+        XCTAssertFalse(controller.windowShouldClose(window))
+        XCTAssertTrue(parent.attachedSheet === window)
+        controller.finish(withButtonIndex: 0)
+        controller.finish(withButtonIndex: 1)
+        wait(for: [completed], timeout: 3)
+        XCTAssertEqual(validated, [1, 0])
+    }
+
+    func testValidationErrorAttachesToActiveFormWithoutDismissingIt() throws {
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 360),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        parent.isRestorable = false
+        parent.isReleasedWhenClosed = false
+        parent.makeKeyAndOrderFront(nil)
+        defer { parent.close() }
+        let path = String(repeating: "a\n", count: 32)
+        let details = SZDetailsWellView(rows: [SZDetailRow(label: "K", value: path, monospaced: true)], maxWidth: 420)
+        let controller = SZModalDialogController(style: .form, title: "archive.7z", detailsView: details, actions: [
+            SZDialogAction(title: "A", roles: .default),
+            SZDialogAction(title: "B", roles: .cancel),
+        ])
+        let form = try XCTUnwrap(controller.window)
+        let completed = expectation(description: "cancel")
+        controller.beginSheetModal(for: parent) { index in
+            XCTAssertEqual(index, 1)
+            completed.fulfill()
+        }
+        let detailsScroll = try XCTUnwrap(details.enclosingScrollView)
+        XCTAssertEqual(detailsScroll.frame.height, 240, accuracy: 1.0)
+        controller.shouldFinishHandler = { index in
+            guard index == 0 else { return true }
+            szPresentError(CocoaError(.fileNoSuchFile), for: form)
+            return false
+        }
+        controller.finish(withButtonIndex: 0)
+        let errorSheet = try XCTUnwrap(form.attachedSheet)
+        XCTAssertTrue(parent.attachedSheet === form)
+        form.endSheet(errorSheet)
+        XCTAssertFalse(controller.windowShouldClose(form))
+        wait(for: [completed], timeout: 3)
+    }
+
+    func testValidationErrorOnApplicationModalFormKeepsTheSameModalSession() throws {
+        let controller = SZModalDialogController(style: .form, title: "archive.7z", actions: [
+            SZDialogAction(title: "A", roles: [.default, .cancel]),
+        ])
+        let window = try XCTUnwrap(controller.window)
+        let session = NSApp.beginModalSession(for: window)
+        defer {
+            NSApp.endModalSession(session)
+            window.close()
+        }
+        XCTAssertEqual(NSApp.runModalSession(session), .continue)
+        XCTAssertTrue(NSApp.modalWindow === window)
+        szPresentError(CocoaError(.fileNoSuchFile), for: window)
+        let validationSheet = try XCTUnwrap(window.attachedSheet)
+        XCTAssertTrue(validationSheet.sheetParent === window)
+        XCTAssertTrue(NSApp.modalWindow === window)
+        window.endSheet(validationSheet)
+        XCTAssertEqual(NSApp.runModalSession(session), .continue)
+    }
+
+    func testSheetCompletionRunsAfterDetachSoSubsequentErrorAttachesToParent() throws {
+        let parent = makeSheetParent()
+        defer { parent.close() }
+
+        let prompt = makePrompt()
+        let promptWindow = try XCTUnwrap(prompt.window)
+        var completionSawDetachedParent = false
+        prompt.beginSheetModal(for: parent) { _ in
+            completionSawDetachedParent = (parent.attachedSheet == nil && !promptWindow.isVisible)
+            szPresentError(CocoaError(.fileWriteFileExists), for: parent)
+        }
+
+        prompt.finish(withButtonIndex: 1)
+        XCTAssertTrue(completionSawDetachedParent)
+        let errorSheet = try XCTUnwrap(parent.attachedSheet)
+        XCTAssertFalse(errorSheet === promptWindow)
+        XCTAssertTrue(errorSheet.isVisible)
+        XCTAssertTrue(errorSheet.sheetParent === parent)
+        XCTAssertNil(promptWindow.attachedSheet)
+        parent.endSheet(errorSheet)
+    }
+
+    func testDocumentMessagesQueueBehindAnUnrelatedSheetEvenDuringAnotherModalSession() throws {
+        let document = makeSheetParent()
+        let unrelated = makeSheetParent()
+        let session = NSApp.beginModalSession(for: unrelated)
+        defer {
+            NSApp.endModalSession(session)
+            unrelated.close()
+            document.close()
+        }
+        XCTAssertEqual(NSApp.runModalSession(session), .continue)
+        let form = makePrompt()
+        let window = try XCTUnwrap(form.window)
+        form.beginSheetModal(for: document) { _ in }
+        szPresentMessage(title: "Background result", for: document)
+        XCTAssertTrue(document.attachedSheet === window)
+        XCTAssertNil(window.attachedSheet)
+        XCTAssertNil(unrelated.attachedSheet)
+        XCTAssertEqual(document.sheets.count, 2)
+
+        form.shouldFinishHandler = { _ in
+            szPresentError(CocoaError(.fileWriteFileExists), for: document)
+            return false
+        }
+        form.finish(withButtonIndex: 1)
+        XCTAssertNotNil(window.attachedSheet)
+        form.cancelModalPresentation()
+        XCTAssertNil(window.attachedSheet)
+        XCTAssertEqual(document.sheets.count, 1)
+        XCTAssertFalse(document.sheets.contains(window))
+        XCTAssertNil(unrelated.attachedSheet)
+    }
+
+    func testExternalSheetDismissalUnwindsChildrenAndDeliversCancellationOnce() throws {
+        for action in ["close", "orderOut", "endSheet", "closeParent"] {
+            let parent = makeSheetParent()
+            defer { parent.close() }
+            let form = makePrompt()
+            let formWindow = try XCTUnwrap(form.window)
+            let child = makePrompt()
+            let childWindow = try XCTUnwrap(child.window)
+            var results: [String] = []
+            let done = expectation(description: action)
+            done.assertForOverFulfill = true
+            form.didCloseHandler = { results.append("didClose") }
+            form.beginSheetModal(for: parent) { index in
+                XCTAssertNil(parent.attachedSheet)
+                XCTAssertFalse(formWindow.isVisible)
+                results.append("form \(index)")
+                done.fulfill()
+            }
+            child.beginSheetModal(for: formWindow) { index in
+                XCTAssertNil(formWindow.attachedSheet)
+                XCTAssertFalse(childWindow.isVisible)
+                results.append("child \(index)")
+            }
+            form.shouldFinishHandler = { _ in false }
+            switch action {
+            case "close": formWindow.close()
+            case "orderOut": formWindow.orderOut(nil)
+            case "endSheet": parent.endSheet(formWindow)
+            default: parent.close()
+            }
+            wait(for: [done], timeout: 2)
+            form.cancelModalPresentation()
+            XCTAssertEqual(results, ["child 0", "didClose", "form 0"], action)
+        }
+    }
+
+    private func makeSheetParent() -> NSWindow {
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 360),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        parent.isRestorable = false
+        parent.isReleasedWhenClosed = false
+        parent.makeKeyAndOrderFront(nil)
+        return parent
+    }
+
+    private func makePrompt() -> SZModalDialogController {
+        SZModalDialogController(style: .prompt, title: "Prompt", actions: [
+            SZDialogAction(title: "Cancel", roles: .cancel),
+            SZDialogAction(title: "OK", roles: .default),
+        ])
+    }
+
+    func testExternalParentCloseAndTaskCancellationCompleteModalResultOnce() async {
+        for closeParent in [true, false] {
+            let parent = makeSheetParent()
+            defer { parent.close() }
+            weak var weakController: SZModalDialogController?
+            var closeCount = 0
+            do {
+                let controller = makePrompt()
+                controller.didCloseHandler = { closeCount += 1 }
+                weakController = controller
+                let resultTask = Task { @MainActor in
+                    await controller.modalResult(for: parent)
+                }
+                let attached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "attachedSheet != nil"), object: parent)
+                await fulfillment(of: [attached], timeout: 2)
+                if closeParent {
+                    parent.close()
+                } else {
+                    resultTask.cancel()
+                }
+                let result = await resultTask.value
+                XCTAssertEqual(result, 0)
+            }
+            await Task.yield()
+            XCTAssertEqual(closeCount, 1)
+            XCTAssertNil(parent.attachedSheet)
+            XCTAssertNil(weakController)
+        }
+    }
+
+    func testSelectionDetailsReportsByteSizeOnlyForRegularFileSelections() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "selection-summary-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fileA = root.appending(path: "alpha.bin", directoryHint: .notDirectory)
+        let fileB = root.appending(path: "beta.bin", directoryHint: .notDirectory)
+        let folder = root.appending(path: "nested", directoryHint: .isDirectory)
+        let missing = root.appending(path: "missing.bin", directoryHint: .notDirectory)
+        try Data(repeating: 0x41, count: 4096).write(to: fileA)
+        try Data(repeating: 0x42, count: 8192).write(to: fileB)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let filesOnlyDetails = await Task.detached { DialogLayout.selectionDetails(for: [fileA, fileB]) }.value
+        XCTAssertEqual(filesOnlyDetails?.fileCount, 2)
+        XCTAssertEqual(filesOnlyDetails?.folderCount, 0)
+        XCTAssertEqual(filesOnlyDetails?.totalFileBytes, 4096 + 8192)
+
+        let mixedDetails = await Task.detached { DialogLayout.selectionDetails(for: [folder, fileA]) }.value
+        XCTAssertEqual(mixedDetails?.fileCount, 1)
+        XCTAssertEqual(mixedDetails?.folderCount, 1)
+        XCTAssertNil(mixedDetails?.totalFileBytes)
+
+        let unknownDetails = await Task.detached { DialogLayout.selectionDetails(for: [fileA, missing]) }.value
+        XCTAssertNil(unknownDetails)
+    }
+
+    func testExistingAncestorDirectoryIncludesFileSystemRoot() {
+        let directory = DialogLayout.existingAncestorDirectoryURL(for: "/new-archive.7z",
+                                                                  relativeTo: FileManager.default.temporaryDirectory)
+        XCTAssertEqual(directory.path, "/")
+    }
+
+    func testFilenameStemSelectionPreservesCompoundArchiveExtensionsAndDotfiles() {
+        XCTAssertEqual(szFilenameStemSelectionRange(for: "backup-2026.tar.zst"), NSRange(location: 0, length: 11))
+        XCTAssertEqual(szFilenameStemSelectionRange(for: "archive.tar.liz"), NSRange(location: 0, length: 7))
+        XCTAssertEqual(szFilenameStemSelectionRange(for: "release.TAR.GZ"), NSRange(location: 0, length: 7))
+        XCTAssertEqual(szFilenameStemSelectionRange(for: "report.final.pdf"), NSRange(location: 0, length: 12))
+        XCTAssertEqual(szFilenameStemSelectionRange(for: ".gitignore"), NSRange(location: 0, length: 10))
+        XCTAssertEqual(szFilenameStemSelectionRange(for: ".env.local"), NSRange(location: 0, length: 4))
+        XCTAssertEqual(szFilenameStemSelectionRange(for: "Makefile"), NSRange(location: 0, length: 8))
+        XCTAssertEqual(szFilenameStemSelectionRange(for: ""), NSRange(location: 0, length: 0))
+    }
+
+    func testRenameSheetActivatesEditorWithOnlyCompoundArchiveStemSelected() throws {
+        let parent = makeSheetParent()
+        defer { parent.close() }
+
+        szBeginTextInput(on: parent,
+                         title: "archive.tar.zst",
+                         initialValue: "archive.tar.zst",
+                         confirmTitle: SZL10n.string("common.ok"),
+                         requiresModification: true,
+                         selectStemOnly: true) { _ in }
+        let sheet = try XCTUnwrap(parent.attachedSheet)
+        let root = try XCTUnwrap(sheet.contentView)
+        let field = try XCTUnwrap(findView(withIdentifier: "textInputPrompt.field", in: root) as? NSTextField)
+        let editor = try XCTUnwrap(field.currentEditor())
+        XCTAssertTrue(sheet.firstResponder === editor)
+        XCTAssertTrue(sheet.initialFirstResponder === field)
+        XCTAssertEqual(editor.selectedRange, NSRange(location: 0, length: 7))
+
+        // One-shot post-menu selectText(nil) keeps stem selection, while subsequent Select All works normally.
+        field.selectText(nil)
+        XCTAssertEqual(editor.selectedRange, NSRange(location: 0, length: 7))
+        editor.selectAll(nil)
+        XCTAssertEqual(editor.selectedRange, NSRange(location: 0, length: 15))
+        editor.selectedRange = NSRange(location: 3, length: 0)
+        field.selectText(nil)
+        XCTAssertEqual(editor.selectedRange, NSRange(location: 0, length: 15))
+    }
+
+    func testLongRenameAndMarkedTextStayInTheLiveEditorUntilExplicitAcceptance() throws {
+        let parent = makeSheetParent()
+        defer { parent.close() }
+        let stem = String(repeating: "語", count: 150)
+        let name = stem + ".tar.liz"
+        var result: String?
+        szBeginTextInput(on: parent, title: "Rename", initialValue: name,
+                         confirmTitle: "Rename", selectStemOnly: true) { result = $0 }
+        let sheet = try XCTUnwrap(parent.attachedSheet)
+        let root = try XCTUnwrap(sheet.contentView)
+        let field = try XCTUnwrap(findView(withIdentifier: "textInputPrompt.field", in: root) as? NSTextField)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        XCTAssertEqual(editor.selectedRange, NSRange(location: 0, length: stem.utf16.count))
+        XCTAssertFalse(try XCTUnwrap(field.cell).wraps)
+        XCTAssertTrue(try XCTUnwrap(field.cell).isScrollable)
+        XCTAssertLessThanOrEqual(editor.frame.height, field.frame.height)
+        XCTAssertGreaterThan(editor.visibleRect.minX, 0)
+        editor.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: editor.selectedRange)
+        let keys: [(String, UInt16, NSEvent.ModifierFlags)] = [("\u{1b}", 53, []), ("\r", 36, []), ("\u{3}", 76, .numericPad)]
+        for (characters, code, modifiers) in keys {
+            XCTAssertFalse(try sheet.performKeyEquivalent(with: keyEvent(characters, code: code, modifiers: modifiers, in: sheet)))
+            XCTAssertTrue(parent.attachedSheet === sheet)
+            XCTAssertTrue(editor.hasMarkedText())
+        }
+        XCTAssertNil(result)
+        try XCTUnwrap(findButton(withIdentifier: "modal.button.1", in: root)).performClick(nil)
+        XCTAssertEqual(result, "ni.tar.liz")
+        XCTAssertNil(parent.attachedSheet)
+        XCTAssertNil(field.currentEditor())
+    }
+
+    func testCommandPeriodCancelsMarkedInputWithoutCommittingIt() throws {
+        let parent = makeSheetParent()
+        defer { parent.close() }
+        var values: [String?] = []
+        szBeginTextInput(on: parent, title: "Create", initialValue: "entry", confirmTitle: "Create",
+                         onCommit: { _ in XCTFail("Cancelled input must not be committed") }) { values.append($0) }
+        let sheet = try XCTUnwrap(parent.attachedSheet)
+        let editor = try XCTUnwrap(sheet.firstResponder as? NSTextView)
+        editor.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: editor.selectedRange)
+        XCTAssertTrue(editor.hasMarkedText())
+        XCTAssertTrue(try sheet.performKeyEquivalent(with: keyEvent(".", code: 47, modifiers: .command, in: sheet)))
+        XCTAssertNil(parent.attachedSheet)
+        XCTAssertEqual(values, [nil])
+    }
+
+    func testPromptStyleAndCustomIconAdaptCleanlyWithoutFooterSeparator() throws {
+        let field = NSTextField(string: "example.tar.zst")
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.widthAnchor.constraint(greaterThanOrEqualToConstant: 356).isActive = true
+
+        let longTitle = String(repeating: "very_long_archive_segment_", count: 6) + ".tar.zst"
+        let promptController = SZModalDialogController(
+            style: .prompt,
+            title: longTitle,
+            message: "Enter a new item name:",
+            actions: [
+                SZDialogAction(title: "Cancel", roles: .cancel),
+                SZDialogAction(title: "Rename", roles: .default),
+            ],
+            accessoryView: field,
+            preferredFirstResponder: field,
+        )
+        let promptWindow = try XCTUnwrap(promptController.window)
+        defer { promptWindow.close() }
+        let promptRoot = try XCTUnwrap(promptWindow.contentView)
+        promptRoot.layoutSubtreeIfNeeded()
+
+        XCTAssertFalse(containsSeparatorBox(in: promptRoot))
+        XCTAssertGreaterThanOrEqual(promptWindow.frame.width, 400)
+        XCTAssertLessThanOrEqual(promptWindow.frame.width, 640)
+        XCTAssertEqual(field.frame.width, promptWindow.frame.width - 44, accuracy: 1.0)
+
+        let customIcon = NSImage(size: NSSize(width: 44, height: 44))
+        let infoController = SZModalDialogController(
+            style: .informational,
+            title: "About ShichiZip",
+            message: "Version 1.0",
+            customIcon: customIcon,
+            subtitleView: nil,
+            detailsView: nil,
+            actions: [
+                SZDialogAction(title: "OK", roles: [.default, .cancel]),
+            ],
+            accessoryView: nil,
+            footerAccessoryView: nil,
+            preferredFirstResponder: nil,
+        )
+        let infoWindow = try XCTUnwrap(infoController.window)
+        defer { infoWindow.close() }
+        let infoRoot = try XCTUnwrap(infoWindow.contentView)
+        infoRoot.layoutSubtreeIfNeeded()
+        let iconView = try XCTUnwrap(findImageView(in: infoRoot))
+        XCTAssertEqual(iconView.frame.width, 44, accuracy: 0.5)
+        XCTAssertEqual(iconView.frame.height, 44, accuracy: 0.5)
+    }
+
+    func testLongPasswordEntryScrollsWithoutMovingInputAndActionsOffscreen() throws {
+        for path in [String(repeating: "a", count: 4000), String(repeating: "a\n", count: 100)] {
+            let request = SZOperationPasswordRequest(title: "archive.7z", message: nil, archivePath: "/tmp/archive.7z",
+                                                     entryPath: path, initialValue: nil, retryAfterFailure: false)
+            let controller = szMakePasswordDialogController(for: request)
+            let window = try XCTUnwrap(controller.window)
+            defer { window.close() }
+            let root = try XCTUnwrap(window.contentView)
+            root.layoutSubtreeIfNeeded()
+            let scroll = try XCTUnwrap(findScrollView(in: root))
+            let document = try XCTUnwrap(scroll.documentView)
+            let entry = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.1", in: document) as? NSTextField)
+            XCTAssertEqual(scroll.frame.height, 240, accuracy: 1.0)
+            XCTAssertGreaterThan(document.frame.height, scroll.contentSize.height)
+            XCTAssertEqual(scroll.borderType, .noBorder)
+            XCTAssertTrue(scroll.hasVerticalScroller)
+            XCTAssertEqual(entry.stringValue, path)
+            XCTAssertTrue(entry.isSelectable)
+            for id in ["passwordPrompt.password", "passwordPrompt.showPassword", "modal.button.0", "modal.button.1"] {
+                let control = try XCTUnwrap(findView(withIdentifier: id, in: root))
+                XCTAssertFalse(control.isDescendant(of: scroll))
+                XCTAssertTrue(root.bounds.contains(control.convert(control.bounds, to: root)))
+            }
+        }
+    }
+
+    func testFileComparisonScrollsOnlyTheTwoLongSelectablePaths() throws {
+        let path = String(repeating: "a/", count: 2000)
+        let request = SZOperationChoiceRequest(style: .warning, title: "archive.7z", message: nil,
+                                               buttonTitles: ["A", "B", "C", "D", "E", "F"],
+                                               defaultButtonIndex: 0, cancelButtonIndex: 5,
+                                               existingItem: SZFileComparisonItem(path: path, sizeText: nil, modifiedText: nil),
+                                               replacementItem: SZFileComparisonItem(path: path, sizeText: nil, modifiedText: nil))
+        let controller = szMakeChoiceDialogController(for: request)
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let root = try XCTUnwrap(window.contentView)
+        root.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(findScrollView(in: root))
+        let paths = collectTextFields(in: scroll).filter { $0.stringValue == path }
+        XCTAssertEqual(paths.count, 2)
+        XCTAssertTrue(paths.allSatisfy(\.isSelectable))
+        XCTAssertEqual(scroll.frame.height, 240, accuracy: 1.0)
+        let confirm = try XCTUnwrap(findButton(withIdentifier: "modal.button.0", in: root))
+        XCTAssertFalse(confirm.isDescendant(of: scroll))
+        XCTAssertTrue(root.bounds.contains(confirm.convert(confirm.bounds, to: root)))
+    }
+
+    func testMemoryLimitUsesRawBytesAndCommitsOnlyValidEdits() throws {
+        XCTAssertEqual(szRoundUpByteCountToGB(0), 1)
+        XCTAssertEqual(szRoundUpByteCountToGB(1 << 30), 1)
+        XCTAssertEqual(szRoundUpByteCountToGB((1 << 30) + 1), 2)
+        XCTAssertEqual(szRoundUpByteCountToGB(.max), .max)
+        let view = MemoryLimitAccessoryView(requiredBytes: (4 << 30) + 2, currentLimitBytes: 2 << 30,
+                                            archivePath: nil, filePath: nil, showRemember: true,
+                                            physicalMemoryBytes: (4 << 30) + 1)
+        XCTAssertTrue(view.installedRAMIsInsufficient)
+        XCTAssertTrue(view.skipArchive)
+        let controller = SZModalDialogController(style: .critical, title: "archive.7z", detailsView: view.telemetryWell,
+                                                 actions: [SZDialogAction(title: "A", roles: [.cancel, .default])],
+                                                 accessoryView: view)
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let save = try XCTUnwrap(findButton(withIdentifier: "memoryLimit.saveLimit", in: view))
+        let field = try XCTUnwrap(findView(withIdentifier: "memoryLimit.limitField", in: view) as? NSTextField)
+        save.performClick(nil)
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor())
+        editor.string = "16385"
+        XCTAssertFalse(view.commitLimit())
+        XCTAssertEqual(view.limitGB, 2)
+        editor.string = "16384"
+        XCTAssertTrue(view.commitLimit())
+        XCTAssertEqual(view.limitGB, 16384)
+    }
+
+    func testPasswordDialogRendersStructuredArchiveAndEntryDetailsWithoutConcatenatedMessage() throws {
+        let initialRequest = SZOperationPasswordRequest(
+            title: "Enter password",
+            message: nil,
+            archivePath: "/tmp/encrypted-bundle.zip",
+            entryPath: "docs/confidential.pdf",
+            initialValue: nil,
+            retryAfterFailure: false,
+        )
+        let initialController = szMakePasswordDialogController(for: initialRequest)
+        let initialWindow = try XCTUnwrap(initialController.window)
+        defer { initialWindow.close() }
+        let initialRoot = try XCTUnwrap(initialWindow.contentView)
+        initialRoot.layoutSubtreeIfNeeded()
+
+        let retryRequest = SZOperationPasswordRequest(
+            title: "Enter password",
+            message: nil,
+            archivePath: "/tmp/encrypted-bundle.zip",
+            entryPath: "docs/confidential.pdf",
+            initialValue: nil,
+            retryAfterFailure: true,
+        )
+        let controller = szMakePasswordDialogController(for: retryRequest)
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let rootView = try XCTUnwrap(window.contentView)
+        rootView.layoutSubtreeIfNeeded()
+
+        let archiveValue = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.0", in: rootView) as? NSTextField)
+        let entryValue = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.1", in: rootView) as? NSTextField)
+        let passwordField = try XCTUnwrap(findView(withIdentifier: "passwordPrompt.password", in: rootView))
+        let showPassword = try XCTUnwrap(findView(withIdentifier: "passwordPrompt.showPassword", in: rootView))
+        let errorBadge = try XCTUnwrap(findView(withIdentifier: "passwordPrompt.error", in: rootView))
+
+        XCTAssertEqual(archiveValue.stringValue, "/tmp/encrypted-bundle.zip")
+        XCTAssertEqual(entryValue.stringValue, "docs/confidential.pdf")
+        XCTAssertNil(findView(withIdentifier: "modal.message", in: rootView))
+        XCTAssertNil(findScrollView(in: rootView))
+
+        // Wrong-password badge sits right-aligned on the same row as "Show password", keeping height invariant.
+        XCTAssertEqual(window.frame.height, initialWindow.frame.height, accuracy: 0.5)
+        let showRect = showPassword.convert(showPassword.bounds, to: rootView)
+        let errorRect = errorBadge.convert(errorBadge.bounds, to: rootView)
+        let fieldRect = passwordField.convert(passwordField.bounds, to: rootView)
+        XCTAssertGreaterThan(errorRect.minX, showRect.maxX)
+        XCTAssertEqual(errorRect.maxX, fieldRect.maxX, accuracy: 1.5)
+        XCTAssertEqual(errorRect.midY, showRect.midY, accuracy: 2.0)
+    }
+
+    private func detailWells(in view: NSView) -> [SZDetailsWellView] {
+        var wells = [SZDetailsWellView]()
+        if let well = view as? SZDetailsWellView { wells.append(well) }
+        for child in view.subviews { wells.append(contentsOf: detailWells(in: child)) }
+        return wells
+    }
+
+    private func findScrollView(in view: NSView) -> NSScrollView? {
+        if let scrollView = view as? NSScrollView {
+            return scrollView
+        }
+        for subview in view.subviews {
+            if let match = findScrollView(in: subview) {
+                return match
+            }
+        }
+        return nil
+    }
+
+    private func containsSeparatorBox(in view: NSView) -> Bool {
+        if let box = view as? NSBox, box.boxType == .separator {
+            return true
+        }
+        return view.subviews.contains(where: containsSeparatorBox(in:))
+    }
+
+    private func containsFooterSeparatorBox(in rootView: NSView) -> Bool {
+        for subview in rootView.subviews {
+            if let stack = subview as? NSStackView {
+                for arranged in stack.arrangedSubviews {
+                    if let box = arranged as? NSBox, box.boxType == .separator {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private func collectTextFields(in view: NSView) -> [NSTextField] {
+        var results: [NSTextField] = []
+        if let field = view as? NSTextField {
+            results.append(field)
+        }
+        for subview in view.subviews {
+            results.append(contentsOf: collectTextFields(in: subview))
+        }
+        return results
+    }
+
+    private func findImageView(in view: NSView) -> NSImageView? {
+        if let imageView = view as? NSImageView {
+            return imageView
+        }
+        for subview in view.subviews {
+            if let match = findImageView(in: subview) {
+                return match
+            }
+        }
+        return nil
+    }
+
+    private func findButton(withIdentifier identifier: String, in view: NSView) -> NSButton? {
+        findView(withIdentifier: identifier, in: view) as? NSButton
+    }
+
+    private func findView(withIdentifier identifier: String, in view: NSView) -> NSView? {
+        if view.accessibilityIdentifier() == identifier {
+            return view
+        }
+        for subview in view.subviews {
+            if let match = findView(withIdentifier: identifier, in: subview) {
+                return match
+            }
+        }
+        return nil
+    }
+}

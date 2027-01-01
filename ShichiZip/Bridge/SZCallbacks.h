@@ -62,20 +62,22 @@ private:
 static inline HRESULT SZRequestOperationPassword(SZOperationSession* session,
     UString& outPassword,
     bool& wasDefined,
-    NSString* context = nil) {
+    NSString* context = nil,
+    bool retryAfterWrongPassword = false) {
     if (!session) {
         return E_ABORT;
     }
 
-    NSString* message = context.length > 0
-        ? [NSString stringWithFormat:SZLocalizedString(@"app.archive.password.enterForArchive"), context]
-        : SZLocalizedString(@"password.enterPasswordPrompt");
     NSString* initialValue = wasDefined ? ToNS(outPassword) : nil;
+    SZOperationPasswordRequest* request = [[SZOperationPasswordRequest alloc]
+            initWithTitle:SZLocalizedString(@"password.enterPassword")
+                  message:(context.length > 0 ? nil : SZLocalizedString(@"password.enterPasswordPrompt"))
+              archivePath:(context.length > 0 ? context : nil)
+                entryPath:nil
+             initialValue:initialValue
+        retryAfterFailure:retryAfterWrongPassword];
     NSString* resolvedPassword = nil;
-    BOOL confirmed = [session requestPasswordWithTitle:SZLocalizedString(@"password.enterPassword")
-                                               message:message
-                                          initialValue:initialValue
-                                              password:&resolvedPassword];
+    BOOL confirmed = [session requestPassword:request password:&resolvedPassword];
     if (!confirmed) {
         return E_ABORT;
     }
@@ -93,6 +95,7 @@ public:
     UString Password;
     bool PasswordIsDefined;
     bool PasswordWasAsked;
+    bool RetryAfterWrongPassword;
     UInt64 TotalValue;
     bool HasTotalValue;
     bool UsesBytesProgress;
@@ -119,7 +122,8 @@ public:
             HRESULT hr = SZRequestOperationPassword(Session,
                 Password,
                 PasswordIsDefined,
-                ToNS(ArchivePath));
+                ToNS(ArchivePath),
+                RetryAfterWrongPassword);
             if (hr != S_OK)
                 return hr;
         }
@@ -140,12 +144,13 @@ public:
     UString Password;
     bool PasswordIsDefined;
     bool PasswordWasAsked;
+    bool RetryAfterWrongPassword = false;
+    bool PasswordWasWrong = false;
     UInt64 TotalSize;
     SZOverwriteMode OverwriteMode;
     __weak SZOperationSession* Session;
     UInt32 NumErrors;
     UInt32 NumFilesCompleted;
-    bool PasswordWasWrong;
     bool TestMode;
     bool IsFolder;
     bool RememberMemoryDecision;
@@ -163,7 +168,6 @@ public:
         , Session(nil)
         , NumErrors(0)
         , NumFilesCompleted(0)
-        , PasswordWasWrong(false)
         , TestMode(false)
         , IsFolder(false)
         , RememberMemoryDecision(false)

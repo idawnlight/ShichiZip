@@ -25,8 +25,6 @@
 "app.archive.error.sfxUnsupportedMethod" = "所选压缩方法不支持 Windows 自解压压缩包。";
 "app.archive.error.testFailed" = "压缩包测试失败";
 "app.archive.error.zipPasswordRequiresEncryption" = "已提供密码，但未选择 zip 加密方法。请先明确选择 AES-256（推荐）或 ZipCrypto，再创建压缩包。";
-"app.archive.password.enterForArchive" = "请输入「%@」的密码。";
-"app.archive.password.enterForEntry" = "请输入「%1$@」中「%2$@」的密码。";
 "app.archive.updateEncryption.none" = "无";
 "app.archive.updateEncryption.title" = "更新「%@」";
 
@@ -275,5 +273,6 @@
 
 "tools.deleteTempFiles" = "删除临时文件...";
 
+"view.foldersHistory" = "文件夹历史…";
 "view.openRootFolder" = "打开根目录";
 "view.showHiddenFiles" = "显示隐藏文件";

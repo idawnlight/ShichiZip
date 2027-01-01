@@ -25,7 +25,6 @@
 "app.archive.error.sfxUnsupportedMethod" = "所選壓縮方法不支援 Windows 自解壓縮檔 (SFX)。";
 "app.archive.error.testFailed" = "壓縮檔測試失敗";
 "app.archive.error.zipPasswordRequiresEncryption" = "已提供密碼，但未選擇 Zip 加密方式。建立壓縮檔前，請指定要使用 AES-256 (建議) 或 ZipCrypto。";
-"app.archive.password.enterForArchive" = "輸入「%@」的密碼。";
 "app.archive.updateEncryption.none" = "無";
 "app.archive.updateEncryption.title" = "更新「%@」";
 
@@ -289,5 +288,6 @@
 
 "time.timestampPrecision" = "時間戳記精確度：";
 
+"view.foldersHistory" = "資料夾歷程記錄…";
 "view.showHiddenFiles" = "顯示隱藏檔";
 "view.upOneLevel" = "前往上一層";

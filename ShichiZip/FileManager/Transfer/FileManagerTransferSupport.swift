@@ -1,11 +1,12 @@
 import AppKit
 import os
 
+@MainActor
 func szPresentTransferAncestryConflict(_ conflict: FileManagerTransferPathValidation.Conflict,
                                        move: Bool,
                                        for window: NSWindow?)
 {
-    let action = move ? "move" : "copy"
+    let action = SZL10n.string(move ? "toolbar.move" : "toolbar.copy").lowercased()
 
     if !conflict.sourceIsDirectory {
         szPresentMessage(title: SZL10n.string("app.fileManager.cannotActionOntoItself", action),
@@ -28,10 +29,11 @@ func szPresentTransferAncestryConflict(_ conflict: FileManagerTransferPathValida
                      for: window)
 }
 
+@MainActor
 func szPresentTransferArchiveSelfConflict(move: Bool,
                                           for window: NSWindow?)
 {
-    let action = move ? "move" : "copy"
+    let action = SZL10n.string(move ? "toolbar.move" : "toolbar.copy").lowercased()
     szPresentMessage(title: SZL10n.string("app.fileManager.cannotActionArchiveIntoSelf", action),
                      message: SZL10n.string("app.fileManager.chooseDifferentArchive"),
                      style: .warning,

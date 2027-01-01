@@ -53,21 +53,23 @@ final class MixedPasswordZipTests: XCTestCase {
     private final class PasswordPrompts {
         private let replies: [(entry: String, password: String?)]
         private(set) var requestedEntries: [String] = []
+        private(set) var retryFlags: [Bool] = []
 
         init(_ replies: [(entry: String, password: String?)]) {
             self.replies = replies
         }
 
         func session(_ session: SZOperationSession = SZOperationSession()) -> SZOperationSession {
-            session.passwordRequestHandler = { _, message, _, passwordPointer in
+            session.passwordRequestHandler = { request, passwordPointer in
                 guard self.requestedEntries.count < self.replies.count else {
-                    XCTFail("Unexpected password prompt: \(message ?? "")")
+                    XCTFail("Unexpected password prompt for \(request.entryPath ?? request.archivePath ?? "")")
                     return false
                 }
                 let reply = self.replies[self.requestedEntries.count]
-                self.requestedEntries.append(reply.entry)
-                XCTAssertTrue(message?.contains(reply.entry) == true,
-                              "Password prompt must identify \(reply.entry): \(message ?? "")")
+                self.requestedEntries.append(request.entryPath ?? "")
+                self.retryFlags.append(request.isRetryAfterFailure)
+                XCTAssertEqual(request.entryPath, reply.entry,
+                               "Password prompt must identify \(reply.entry)")
                 guard let password = reply.password else { return false }
                 passwordPointer?.pointee = password as NSString
                 return true
@@ -153,6 +155,7 @@ final class MixedPasswordZipTests: XCTestCase {
                             session: session)
 
         XCTAssertEqual(prompts.requestedEntries, ["legacy.txt", "secret.txt"])
+        XCTAssertEqual(prompts.retryFlags, [false, false])
         try assertContents("public payload", at: destination.appendingPathComponent("plain.txt"))
         try assertContents("ZipCrypto payload", at: destination.appendingPathComponent("legacy.txt"))
         try assertContents("AES payload", at: destination.appendingPathComponent("secret.txt"))
@@ -168,6 +171,7 @@ final class MixedPasswordZipTests: XCTestCase {
         let testSession = ProgressRecordingSession()
         try archive.test(with: prompts.session(testSession))
         XCTAssertEqual(prompts.requestedEntries, ["legacy.txt", "secret.txt"])
+        XCTAssertEqual(prompts.retryFlags, [false, false])
         XCTAssertEqual(testSession.bytesTotal, Self.payloadByteCount,
                        "Integrity testing reads every payload once, including encrypted entries")
         XCTAssertEqual(testSession.bytesCompleted, Self.payloadByteCount)
@@ -194,7 +198,8 @@ final class MixedPasswordZipTests: XCTestCase {
         let (archive, root) = try makeMixedArchive()
         defer { archive.close() }
 
-        let prompts = PasswordPrompts([("legacy.txt", "wrong"), ("legacy.txt", "one"), ("secret.txt", "two")])
+        // Mistype the AES entry, not ZipCrypto's single-byte password verifier.
+        let prompts = PasswordPrompts([("legacy.txt", "one"), ("secret.txt", "wrong"), ("secret.txt", "two")])
         let session = ProgressRecordingSession()
         try archive.extract(toPath: root.appendingPathComponent("with-validation").path,
                             settings: SZExtractionSettings(),
@@ -206,7 +211,9 @@ final class MixedPasswordZipTests: XCTestCase {
         XCTAssertEqual(session.bytesTotal, Self.payloadByteCount + validationBytes)
         XCTAssertEqual(session.bytesCompleted, session.bytesTotal)
         XCTAssertEqual(session.filesCompleted, 3)
-        XCTAssertEqual(prompts.requestedEntries, ["legacy.txt", "legacy.txt", "secret.txt"])
+        XCTAssertEqual(prompts.requestedEntries, ["legacy.txt", "secret.txt", "secret.txt"])
+        XCTAssertEqual(prompts.retryFlags, [false, false, true])
+        XCTAssertEqual(session.snapshot().totalIssueCount, 0)
         assertMonotonicProgress(session)
 
         // A later extraction uses the validated passwords and reports only
@@ -273,6 +280,7 @@ final class MixedPasswordZipTests: XCTestCase {
         let destination = root.appendingPathComponent("secret")
         try extract("secret.txt", from: archive, into: destination, session: secretPrompts.session())
         XCTAssertEqual(secretPrompts.requestedEntries, ["secret.txt", "secret.txt"])
+        XCTAssertEqual(secretPrompts.retryFlags, [false, true])
         try assertContents("AES payload", at: destination.appendingPathComponent("secret.txt"))
 
         try extract("legacy.txt", from: archive,

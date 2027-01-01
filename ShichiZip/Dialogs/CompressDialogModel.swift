@@ -1,5 +1,11 @@
 import Cocoa
 
+struct CompressDialogValidationError: LocalizedError {
+    let message: String
+
+    var errorDescription: String? { message }
+}
+
 @MainActor
 extension CompressDialogController {
     struct CompressDialogState {
