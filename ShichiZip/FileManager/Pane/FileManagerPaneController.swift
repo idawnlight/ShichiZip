@@ -493,10 +493,6 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
         archiveCoordinator.revalidatedMutationTarget(for: target)
     }
 
-    func currentArchiveDestinationDisplayPath() -> String? {
-        archiveCoordinator.currentDestinationDisplayPath(locationDisplayPath: currentLocationDisplayPath)
-    }
-
     func currentArchiveMutationTarget(for archiveURL: URL,
                                       subdir: String) -> (archive: SZArchive, subdir: String)?
     {
@@ -533,22 +529,6 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
 
     func selectedArchiveCandidateURL() -> URL? {
         paneSelectionState.archiveCandidateURL
-    }
-
-    func sourceArchiveURLForPostProcessing() -> URL? {
-        if let level = archiveSession.currentLevel, level.temporaryDirectory == nil {
-            return URL(fileURLWithPath: level.archivePath).standardizedFileURL
-        }
-
-        return selectedArchiveCandidateURL()?.standardizedFileURL
-    }
-
-    func quarantineSourceArchiveURLForExtraction() -> URL? {
-        if let level = archiveSession.currentLevel {
-            return URL(fileURLWithPath: level.archivePath).standardizedFileURL
-        }
-
-        return selectedArchiveCandidateURL()?.standardizedFileURL
     }
 
     // MARK: - Command Entry Points
@@ -715,10 +695,6 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
         }
     }
 
-    func extractSelectionHere() {
-        FileManagerPaneMutationCommandSupport.extractHere(in: self)
-    }
-
     func openRootFolder() {
         FileManagerPaneNavigationCommands.openRootFolder(in: self)
     }
@@ -799,7 +775,7 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
     }
 
     var currentLocationDisplayPath: String {
-        isInsideArchive ? currentArchiveDisplayPathPrefix() : currentDirectory.path
+        archiveSession.currentDisplayPathPrefix ?? currentDirectory.path
     }
 
     var addressBarPath: String {
@@ -808,51 +784,6 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
 
     var currentSourceTreeLocationDisplayPath: String {
         archiveSession.currentLevel?.sourceTreeLocationDisplayPath ?? currentDirectory.path
-    }
-
-    var selectedRealItemCount: Int {
-        paneSelectionState.realItemCount
-    }
-
-    // MARK: - Extraction Dialog State
-
-    var suggestedExtractDestinationName: String? {
-        if let level = archiveSession.currentLevel {
-            if !level.currentSubdir.isEmpty {
-                return level.currentSubdir.split(separator: "/").last.map(String.init)
-            }
-
-            let archiveURL = URL(fileURLWithPath: level.archivePath)
-            return archiveURL.deletingPathExtension().lastPathComponent
-        }
-
-        guard let archiveURL = selectedArchiveCandidateURL() else {
-            return nil
-        }
-
-        return archiveURL.deletingPathExtension().lastPathComponent
-    }
-
-    func selectedItemNames(limit: Int? = nil) -> [String] {
-        let selection = paneSelectionState
-        if isInsideArchive {
-            return FileManagerItemPresentation.displayNames(for: selection.archiveItems, limit: limit)
-        }
-        return FileManagerItemPresentation.displayNames(for: selection.fileSystemItems, limit: limit)
-    }
-
-    func extractDialogInfoText(previewItemLimit: Int = 5) -> String {
-        let selection = paneSelectionState
-        guard isInsideArchive else {
-            return FileManagerItemPresentation.fileSystemItemsInfoText(location: currentLocationDisplayPath,
-                                                                       items: selection.fileSystemItems,
-                                                                       previewItemLimit: previewItemLimit)
-        }
-
-        return FileManagerItemPresentation.archiveItemsInfoText(location: currentLocationDisplayPath,
-                                                                items: selection.archiveItemsForSelectionOrDisplayedItems,
-                                                                previewItemLimit: previewItemLimit,
-                                                                includeSummary: true)
     }
 
     // MARK: - Quick Look Preparation
@@ -1191,51 +1122,9 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
                                                         quarantineSourceArchivePath: currentArchiveLevel?.archivePath)
     }
 
-    func prepareExtraction(to destinationURL: URL,
-                           overwriteMode: SZOverwriteMode = .ask,
-                           pathMode: SZPathMode = .currentPaths,
-                           password: String? = nil,
-                           preserveNtSecurityInfo: Bool = false,
-                           eliminateDuplicates: Bool = false,
-                           inheritDownloadedFileQuarantine: Bool = SZSettings.bool(.inheritDownloadedFileQuarantine)) throws -> FileManagerPreparedExtraction
-    {
-        try archiveCoordinator.prepareExtraction(of: archiveItemsForSelectionOrDisplayedItems(),
-                                                 emptySelectionMessage: SZL10n.string("app.fileManager.error.noArchiveItemsToExtract"),
-                                                 to: destinationURL,
-                                                 overwriteMode: overwriteMode,
-                                                 pathMode: pathMode,
-                                                 password: password,
-                                                 preserveNtSecurityInfo: preserveNtSecurityInfo,
-                                                 eliminateDuplicates: eliminateDuplicates,
-                                                 inheritDownloadedFileQuarantine: inheritDownloadedFileQuarantine,
-                                                 quarantineSourceArchivePath: quarantineSourceArchiveURLForExtraction()?.path)
-    }
-
     /// Returns the current archive paired with an operation-gate lease, for use off the main actor.
     func currentArchiveForTest() throws -> FileManagerLeasedArchive {
         try archiveCoordinator.currentArchiveForTest()
-    }
-
-    /// Prepares extraction of the selected archive items (not all displayed items)
-    /// so the actual bridge call can run on a background thread.
-    func prepareSelectedItemExtraction(to destinationURL: URL,
-                                       overwriteMode: SZOverwriteMode = .ask,
-                                       pathMode: SZPathMode = .currentPaths,
-                                       password: String? = nil,
-                                       preserveNtSecurityInfo: Bool = false,
-                                       eliminateDuplicates: Bool = false,
-                                       inheritDownloadedFileQuarantine: Bool = SZSettings.bool(.inheritDownloadedFileQuarantine)) throws -> FileManagerPreparedExtraction
-    {
-        try archiveCoordinator.prepareExtraction(of: selectedArchiveItems(),
-                                                 emptySelectionMessage: SZL10n.string("app.fileManager.error.selectArchiveItems"),
-                                                 to: destinationURL,
-                                                 overwriteMode: overwriteMode,
-                                                 pathMode: pathMode,
-                                                 password: password,
-                                                 preserveNtSecurityInfo: preserveNtSecurityInfo,
-                                                 eliminateDuplicates: eliminateDuplicates,
-                                                 inheritDownloadedFileQuarantine: inheritDownloadedFileQuarantine,
-                                                 quarantineSourceArchivePath: quarantineSourceArchiveURLForExtraction()?.path)
     }
 
     func paneItem(at row: Int) -> FileManagerPaneItem? {
@@ -1321,23 +1210,11 @@ class FileManagerPaneController: NSViewController, NSTableViewDataSource, NSTabl
         paneSelectionState.archiveItems
     }
 
-    private func archiveItemsForSelectionOrDisplayedItems() -> [ArchiveItem] {
-        paneSelectionState.archiveItemsForSelectionOrDisplayedItems
-    }
-
     // MARK: - Archive Context
-
-    private func currentArchiveDisplayPathPrefix() -> String {
-        archiveSession.currentDisplayPathPrefix ?? currentDirectory.path
-    }
-
-    func archiveHostDirectory() -> URL {
-        archiveCoordinator.archiveHostDirectory()
-    }
 
     func currentArchiveItemWorkflowContext(acquireLease: Bool = true) -> FileManagerArchiveItemWorkflowContext? {
         archiveCoordinator.currentItemWorkflowContext(acquireLease: acquireLease,
-                                                      quarantineSourceArchivePath: quarantineSourceArchiveURLForExtraction()?.path)
+                                                      quarantineSourceArchivePath: currentArchiveLevel?.archivePath)
     }
 
     // MARK: - Archive Coordination

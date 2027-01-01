@@ -7,8 +7,7 @@ extension AutoRefreshUITests {
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         item.click()
         let baseline = app.windows.allElementsBoundByIndex.map(\.title)
-        let temporaryRoot = try XCTUnwrap(app.launchEnvironment["SHICHIZIP_UI_TEST_DIRECTORY"])
-        let root = URL(fileURLWithPath: temporaryRoot, isDirectory: true)
+        let root = try XCTUnwrap(launchDirectory)
         func previewDirectories() throws -> [URL] {
             try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
                 .filter { $0.lastPathComponent.hasPrefix("7zQ") }

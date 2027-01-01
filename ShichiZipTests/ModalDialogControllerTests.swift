@@ -1684,6 +1684,83 @@ final class ModalDialogControllerTests: XCTestCase {
         XCTAssertTrue(fieldValues.contains("7-Zip 26.00"))
     }
 
+    func testCopyMoveAndArchiveDestinationsCancelWithoutWritesOrHistory() async throws {
+        let base = try makeTemporaryDirectory(named: "destination-prompts")
+        let parent = makeSheetParent()
+        defer { parent.close() }
+        let history = FileOperationDestinationHistory.entries()
+        let split = ExtractDestinationFolder.preferredIsEnabled
+        let reveal = SZSettings.revealAfterTransfer
+        let cases: [(move: Bool, name: String?)] = [(false, nil), (true, nil), (false, "docs"), (false, "docs"), (false, "docs")]
+        for (index, item) in cases.enumerated() {
+            let info = FileManagerOperationSourceInfo(summaryRows: [], location: base.path, isArchiveLocation: item.name != nil,
+                                                      previewItems: ["payload.txt"], totalItemCount: 1)
+            let prompt = FileOperationDestinationPrompt(move: item.move, baseDirectoryURL: base, defaultPath: base.path,
+                                                        sourceInfo: info, suggestedExtractFolderName: item.name)
+            let task = Task { @MainActor in await prompt.run(for: parent) }
+            defer { task.cancel() }
+            let attached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "attachedSheet != nil"), object: parent)
+            await fulfillment(of: [attached], timeout: 2)
+            let sheet = try XCTUnwrap(parent.attachedSheet)
+            let view = try XCTUnwrap(sheet.contentView)
+            let path = try XCTUnwrap(findView(withIdentifier: "fileOperation.destinationPath", in: view) as? NSComboBox)
+            XCTAssertNotNil(findButton(withIdentifier: "fileOperation.browseButton", in: view))
+            XCTAssertNil(findView(withIdentifier: "extract.pathMode", in: view))
+            XCTAssertNil(findView(withIdentifier: "extract.moveToTrash", in: view))
+            let submit = try XCTUnwrap(findButton(withIdentifier: "modal.button.1", in: view))
+            XCTAssertEqual(submit.title, SZL10n.string(item.move ? "toolbar.move" : "toolbar.copy"))
+            let toggle = findButton(withIdentifier: "fileOperation.splitDestination", in: view)
+            let field = findView(withIdentifier: "fileOperation.splitName", in: view) as? NSTextField
+            XCTAssertEqual(field?.stringValue, item.name)
+            XCTAssertEqual(toggle?.state, item.name == nil ? nil : (split ? .on : .off))
+            path.stringValue = base.appending(component: "cancelled-\(index)").path
+            toggle?.performClick(nil)
+            let show = try XCTUnwrap(findButton(withIdentifier: "fileOperation.revealInFinder", in: view))
+            show.state = reveal ? .off : .on
+            try XCTUnwrap(findButton(withIdentifier: "modal.button.0", in: view)).performClick(nil)
+            let result = await task.value
+            XCTAssertNil(result)
+            XCTAssertNil(parent.attachedSheet)
+            XCTAssertEqual(FileOperationDestinationHistory.entries(), history)
+            XCTAssertEqual(ExtractDestinationFolder.preferredIsEnabled, split)
+            XCTAssertEqual(SZSettings.revealAfterTransfer, reveal)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: base.path), [])
+        }
+    }
+
+    func testArchiveTransferConfirmationWrapsCleanlyWithoutOrphanedPunctuation() throws {
+        let confirmation = FileOperationArchiveTransferConfirmation(
+            sourceURLs: [URL(fileURLWithPath: "/Users/example/Projects/ShichiZip/CHANGELOG.md")],
+            archiveName: "SDK-2026-Release.7z",
+            targetSubdir: "docs",
+            operation: .copy,
+        )
+        let detailsWell = SZDetailsWellView(rows: confirmation.detailRows, maxWidth: 460)
+        let modal = SZModalDialogController(
+            style: .warning,
+            title: confirmation.title,
+            message: confirmation.warningMessage,
+            subtitleView: nil,
+            detailsView: detailsWell,
+            actions: [
+                SZDialogAction(title: SZL10n.string("common.cancel"), roles: .cancel),
+                SZDialogAction(title: SZL10n.string("toolbar.add"), roles: .default),
+            ],
+            accessoryView: nil,
+            footerAccessoryView: nil,
+            preferredFirstResponder: nil,
+        )
+        let window = try XCTUnwrap(modal.window)
+        defer { window.close() }
+        let rootView = try XCTUnwrap(window.contentView)
+        rootView.layoutSubtreeIfNeeded()
+
+        let messageLabel = try XCTUnwrap(findView(withIdentifier: "modal.message", in: rootView) as? NSTextField)
+        XCTAssertEqual(messageLabel.lineBreakMode, .byWordWrapping)
+        XCTAssertGreaterThan(messageLabel.preferredMaxLayoutWidth, 250)
+        XCTAssertFalse(containsFooterSeparatorBox(in: rootView))
+    }
+
     private func detailWells(in view: NSView) -> [SZDetailsWellView] {
         var wells = [SZDetailsWellView]()
         if let well = view as? SZDetailsWellView { wells.append(well) }

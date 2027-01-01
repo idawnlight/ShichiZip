@@ -83,8 +83,6 @@
 "app.fileManager.alert.thisArchiveFormat" = "這種壓縮檔格式";
 "app.fileManager.archiveTransfer.addMultiple" = "要將 %d 個項目加入壓縮檔嗎？";
 "app.fileManager.archiveTransfer.addSingle" = "要將「%@」加入壓縮檔嗎？";
-"app.fileManager.archiveTransfer.archive" = "壓縮檔：%@";
-"app.fileManager.archiveTransfer.folder" = "資料夾：%@";
 "app.fileManager.archiveTransfer.moveMultiple" = "要將 %d 個項目移到壓縮檔嗎？";
 "app.fileManager.archiveTransfer.moveSingle" = "要將「%@」移到壓縮檔嗎？";
 "app.fileManager.archiveTransfer.replaceWarning" = "該位置中同名的現有項目將被取代，且不再另行提醒。";
@@ -110,10 +108,7 @@
 "app.fileManager.error.noAppToOpen" = "沒有可用來開啟「%@」的應用程式。";
 "app.fileManager.error.noArchiveItemsToExtract" = "沒有可解壓縮的壓縮檔項目。";
 "app.fileManager.error.noArchiveOpen" = "未開啟任何壓縮檔。";
-"app.fileManager.error.pathNotFound" = "路徑「%@」不存在。";
-"app.fileManager.error.selectArchiveItems" = "請先選取一或多個壓縮檔項目。";
 "app.fileManager.fileManager" = "檔案管理器";
-"app.fileManager.operationNotAvailable" = "操作無法使用";
 "app.fileManager.quickLook.cannotPreview" = "目前選取項目無法預覽。";
 "app.fileManager.quickLook.cannotPreviewArchive" = "目前選取的壓縮檔項目無法預覽。";
 "app.fileManager.quickLook.combinedSizeLimit" = "目前選取項目的壓縮檔快速查看預覽限制為 %@。所選檔案總計 %@。";
@@ -295,6 +290,8 @@
 "fileop.renaming" = "正在重新命名…";
 
 "menu.calculateChecksum" = "計算雜湊值";
+"menu.copyTo" = "複製到…";
+"menu.moveTo" = "移動到…";
 
 "password.enterPasswordPrompt" = "輸入密碼：";
 "password.reenterPassword" = "重新輸入密碼：";

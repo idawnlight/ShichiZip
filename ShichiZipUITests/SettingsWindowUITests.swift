@@ -1,8 +1,6 @@
 import XCTest
 
 final class SettingsWindowUITests: ShichiZipUITestCase {
-    override var launchesInSetUp: Bool { false }
-
     func testSettingsTemporaryFilesAndBenchmark() throws {
         try launch()
         step("Options navigation, resize and RPM search", checkOptions)
@@ -102,9 +100,8 @@ final class SettingsWindowUITests: ShichiZipUITestCase {
         let refreshButton = app.buttons.matching(identifier: "deleteTempFiles.refreshButton").firstMatch
         XCTAssertTrue(refreshButton.exists, "Refresh button should exist")
 
-        let expectedDirectory = app.launchEnvironment["SHICHIZIP_UI_TEST_DIRECTORY"].map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
-        XCTAssertNotNil(expectedDirectory)
-        XCTAssertEqual(pathField.value as? String, expectedDirectory)
+        XCTAssertNotNil(launchDirectory)
+        XCTAssertEqual(pathField.value as? String, launchDirectory?.path)
         app.typeKey("w", modifierFlags: .command)
         waitForRemoval(table)
         XCTAssertTrue(leftPaneTable.isHittable)

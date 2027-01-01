@@ -284,6 +284,65 @@ final class ZipUpdateEncryptionTests: XCTestCase {
         }
     }
 
+    func testUpdatesOfSystemZipFixturesPreserveKeptBytesAndMatchTheChosenFormat() throws {
+        let cases: [(String?, SZEncryptionMethod)] = [
+            ("original", .zipCrypto), ("original", .none), ("original", .AES256), (nil, .AES256),
+        ]
+        for (oldPassword, choice) in cases {
+            let root = try makeTemporaryDirectory(named: "system-zip")
+            let archiveURL = root.appending(component: "system.zip")
+            let kept = Member(path: "keep.txt", contents: "untouched", encryption: oldPassword == nil ? .none : .zipCrypto,
+                              password: oldPassword)
+            _ = try write(kept.contents, named: kept.path, under: root)
+            _ = try write("original", named: "replace.txt", under: root)
+            try createZipFixture(at: archiveURL, currentDirectory: root, entryPaths: [kept.path, "replace.txt"],
+                                 password: oldPassword)
+            let original = try Data(contentsOf: archiveURL)
+            let oldKeep = try XCTUnwrap(uniqueZipFixtureRecords(in: original)[kept.path])
+            let archive = SZArchive()
+            try archive.open(atPath: archiveURL.path, session: SZOperationSession())
+            defer { archive.close() }
+
+            let password = choice == .none ? nil : "updated"
+            let updated = ["added.txt", "replace.txt"].map {
+                Member(path: $0, contents: "new \($0)", encryption: choice, password: password)
+            }
+            let sources = try updated.map { try write($0.contents, named: $0.path, under: root) }
+            let session = SZOperationSession()
+            var requests = 0
+            session.updateEncryptionRequestHandler = { _, defaultEncryption in
+                XCTAssertEqual(defaultEncryption, kept.encryption)
+                requests += 1
+                return SZArchiveUpdateEncryption(encryption: choice, password: password)
+            }
+            try archive.addPaths(sources.map(\.path), toArchiveSubdir: "", moveMode: false, session: session)
+            XCTAssertEqual(requests, 1)
+            try verify([kept] + updated, in: Fixture(archive: archive, root: root, archiveURL: archiveURL))
+
+            let output = try Data(contentsOf: archiveURL)
+            let records = try uniqueZipFixtureRecords(in: output)
+            XCTAssertEqual(Set(records.keys), ["keep.txt", "added.txt", "replace.txt"])
+            let newKeep = try XCTUnwrap(records[kept.path])
+            XCTAssertEqual(newKeep.isEncrypted, oldPassword != nil)
+            XCTAssertEqual(output[newKeep.packedDataRange], original[oldKeep.packedDataRange])
+            XCTAssertEqual(try unzipFixtureEntry(kept.path, from: archiveURL, password: oldPassword), Data(kept.contents.utf8))
+            for (source, member) in zip(sources, updated) {
+                let expected = Data(member.contents.utf8)
+                XCTAssertEqual(try Data(contentsOf: source), expected)
+                let record = try XCTUnwrap(records[member.path])
+                XCTAssertEqual(record.isEncrypted, choice != .none)
+                if choice == .AES256 {
+                    XCTAssertEqual(record.method, 99)
+                    XCTAssertEqual(record.aesStrength, 3)
+                } else {
+                    XCTAssertNotEqual(record.method, 99)
+                    XCTAssertNil(record.aesStrength)
+                    XCTAssertEqual(try unzipFixtureEntry(member.path, from: archiveURL, password: password), expected)
+                }
+            }
+        }
+    }
+
     func testChoosingNoEncryptionOnlyRemovesProtectionFromNewAndOverwrittenData() throws {
         let untouched = Member(path: "keep.txt", contents: "still secret", encryption: .AES256, password: "keep-password")
         let fixture = try makeArchive([
@@ -334,6 +393,7 @@ final class ZipUpdateEncryptionTests: XCTestCase {
                 defer { fixture.archive.close() }
                 let originalData = try Data(contentsOf: fixture.archiveURL)
                 let source = try write("replacement", named: original.path, under: fixture.root)
+                let added = try write("new data", named: "added.txt", under: fixture.root)
                 var choices = 0
                 let session = SZOperationSession()
                 if installCancellingHandler {
@@ -343,13 +403,14 @@ final class ZipUpdateEncryptionTests: XCTestCase {
                         return nil
                     }
                 }
-                XCTAssertThrowsError(try fixture.archive.addPaths([source.path], toArchiveSubdir: "", moveMode: true, session: session)) { error in
+                XCTAssertThrowsError(try fixture.archive.addPaths([source.path, added.path], toArchiveSubdir: "", moveMode: true, session: session)) { error in
                     XCTAssertTrue(szIsUserCancellation(error), "Expected cancellation, got \(error)")
                     XCTAssertFalse(szArchiveMutationWasCommitted(error))
                 }
                 XCTAssertEqual(choices, installCancellingHandler ? 1 : 0)
                 XCTAssertEqual(try Data(contentsOf: fixture.archiveURL), originalData)
                 XCTAssertEqual(try String(contentsOf: source, encoding: .utf8), "replacement")
+                XCTAssertEqual(try Data(contentsOf: added), Data("new data".utf8))
                 try verify([original], in: fixture)
             }
         }
@@ -432,6 +493,12 @@ final class ZipUpdateEncryptionTests: XCTestCase {
             data.replaceSubrange(secret.localNameRange, with: duplicateName)
             data.replaceSubrange(secret.centralNameRange, with: duplicateName)
         }
+        let duplicated = try Data(contentsOf: fixture.archiveURL)
+        let records = try zipFixtureRecords(in: duplicated)
+        XCTAssertEqual(records.map(\.path), ["legacy.txt", "legacy.txt"])
+        XCTAssertEqual(records.map(\.aesStrength), [nil, 3])
+        XCTAssertThrowsError(try uniqueZipFixtureRecords(in: duplicated))
+        XCTAssertThrowsError(try zipFixtureRecords(in: duplicated.dropLast()))
         let entries = fixture.archive.entries()
         let selected = try XCTUnwrap(entries.first { $0.method?.contains("AES-256") == true })
         let source = try write("replacement", named: "source.txt", under: fixture.root)

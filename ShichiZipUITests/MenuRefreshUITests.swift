@@ -1,37 +1,6 @@
 import XCTest
 
 /// Tests for notification-driven menu and toolbar refresh code paths.
-final class MenuRefreshUITests: ShichiZipUITestCase {
-    func testDualPaneToggleDoesNotCrash() {
-        let window = fileManagerWindow
-        XCTAssertTrue(window.waitForExistence(timeout: 10))
-
-        // Enable dual pane
-        app.menuBars.menuBarItems["View"].click()
-        let dualPaneItem = app.menuBars.menuBarItems["View"].menus.menuItems["2 Panels"]
-        if dualPaneItem.waitForExistence(timeout: 3) {
-            dualPaneItem.click()
-        } else {
-            app.typeKey(.escape, modifierFlags: [])
-        }
-
-        usleep(500_000)
-
-        // Disable dual pane
-        app.menuBars.menuBarItems["View"].click()
-        let dualPaneItem2 = app.menuBars.menuBarItems["View"].menus.menuItems["2 Panels"]
-        if dualPaneItem2.waitForExistence(timeout: 3) {
-            dualPaneItem2.click()
-        } else {
-            app.typeKey(.escape, modifierFlags: [])
-        }
-
-        usleep(500_000)
-        XCTAssertTrue(app.state == .runningForeground,
-                      "App should survive dual-pane toggle")
-    }
-}
-
 extension ToolbarStyleMenuUITests {
     func checkLanguageRoundTrip() throws {
         app.menuBars.menuBarItems["Tools"].click()

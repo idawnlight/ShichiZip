@@ -1,48 +1,53 @@
+import AppKit
 import XCTest
 
 /// Base class for ShichiZip UI tests.
 ///
-/// Provides a launched app instance and common helpers for
-/// navigating the file manager, opening archives, and interacting
-/// with dialogs.
+/// Each journey prepares its fixtures before launching one isolated app process.
 @MainActor
 class ShichiZipUITestCase: XCTestCase {
     var app: XCUIApplication!
     private var launched = false
     private var directories: [URL] = []
 
-    var launchesInSetUp: Bool { true }
-    var initialPreferences: [String: Any] { [:] }
-
-    private static let defaultLaunchEnvironment: [String: String] = [
-        "SHICHIZIP_TEST_HOST": "1",
-        "SHICHIZIP_FORCE_DEFAULT_LAUNCH": "1",
-        "SHICHIZIP_DISABLE_LIST_VIEW_INFO_PERSISTENCE": "1",
-        "SHICHIZIP_DISABLE_SMART_QUICK_EXTRACT_REVEAL": "1",
-    ]
+    private(set) var launchDirectory: URL?
 
     override func setUp() async throws {
         try await super.setUp()
         continueAfterFailure = false
         app = XCUIApplication()
-        if launchesInSetUp { try launch() }
     }
 
     func launch(preferences: [String: Any] = [:], archive: URL? = nil) throws {
         precondition(!launched, "A journey gets exactly one cold launch")
-        let baseline: [String: Any] = [
+        guard app.state == .notRunning else { throw CocoaError(.executableNotLoadable) }
+        let directory = try makeTemporaryDirectory(named: "Launch")
+        launchDirectory = directory
+        var seed: [String: Any] = [
             "LanguageOverride": "en", "RememberRecentArchives": false,
             "RevealAfterTransfer": false, "RevealAfterExtractInFileManager": false,
             "LaunchOpenRevealAfterExtract": false, "MoveArchiveToTrashAfterExtraction": false,
         ]
-        let seed = baseline.merging(initialPreferences) { _, value in value }.merging(preferences) { _, value in value }
+        seed.merge(preferences) { _, value in value }
         let data = try PropertyListSerialization.data(fromPropertyList: seed, format: .binary, options: 0)
-        app.launchEnvironment.merge(Self.defaultLaunchEnvironment) { _, new in new }
+        app.launchEnvironment["SHICHIZIP_TEST_HOST"] = "1"
+        app.launchEnvironment["SHICHIZIP_FORCE_DEFAULT_LAUNCH"] = "1"
+        app.launchEnvironment["SHICHIZIP_DISABLE_LIST_VIEW_INFO_PERSISTENCE"] = "1"
+        app.launchEnvironment["SHICHIZIP_DISABLE_SMART_QUICK_EXTRACT_REVEAL"] = "1"
         app.launchEnvironment["SHICHIZIP_UI_TEST_PREFERENCES_V1"] = data.base64EncodedString()
-        app.launchEnvironment["SHICHIZIP_UI_TEST_DIRECTORY"] = try makeTemporaryDirectory(named: "Launch").path
+        app.launchEnvironment["SHICHIZIP_UI_TEST_DIRECTORY"] = directory.path
         app.launchEnvironment["SHICHIZIP_UI_TEST_LAUNCH_OPEN_ARCHIVES"] = archive?.path
         launched = true
         app.launch()
+        // HUD journeys check their own first screen; do not wait for a file-manager window.
+        guard archive == nil else { return }
+        XCTAssertTrue(fileManagerWindow.waitForExistence(timeout: 10))
+        if preferences["FileManager.ToolbarStyle"] as? String == "unified" {
+            XCTAssertEqual(fileManagerWindow.title, directory.lastPathComponent)
+        } else {
+            XCTAssertTrue(leftPanePathField.waitForExistence(timeout: 5))
+            XCTAssertEqual(leftPanePathField.value as? String, directory.path)
+        }
     }
 
     override func tearDown() async throws {
@@ -51,7 +56,9 @@ class ShichiZipUITestCase: XCTestCase {
             XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))
         }
         if !launched || app.state == .notRunning {
-            for directory in directories { try? FileManager.default.removeItem(at: directory) }
+            for directory in directories {
+                try? FileManager.default.removeItem(at: directory)
+            }
         }
         app = nil
         try await super.tearDown()
@@ -83,21 +90,64 @@ class ShichiZipUITestCase: XCTestCase {
         app.textFields.matching(identifier: "fileManager.pathField").firstMatch
     }
 
+    var rightPaneTable: XCUIElement {
+        fileManagerWindow.tables.matching(identifier: "fileManager.tableView").element(boundBy: 1)
+    }
+
+    var rightPanePathField: XCUIElement {
+        fileManagerWindow.textFields.matching(identifier: "fileManager.pathField").element(boundBy: 1)
+    }
+
     /// Navigates the left pane to the given directory path by pasting into the path field.
     func navigateLeftPane(to path: String) {
-        let pathField = leftPanePathField
-        pathField.click()
-        pathField.selectAll()
-        pathField.pasteText(path)
-        pathField.typeText("\r")
+        navigatePane(leftPanePathField, to: path)
     }
+
+    func navigatePane(_ pathField: XCUIElement, to path: String) {
+        XCTAssertTrue(pathField.waitForExistence(timeout: 10), "Path field should exist before navigating")
+        pathField.click()
+        // A transient input source indicator can cover the field on a second hit test.
+        app.selectAll()
+        app.pasteText(path)
+        XCTAssertEqual(pathField.value as? String, path)
+        app.typeKey(.return, modifierFlags: [])
+    }
+
+    func toggleDualPane(expecting count: Int) {
+        let view = app.menuBars.menuBarItems["View"]
+        view.click()
+        let item = view.menus.menuItems["2 Panels"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.click()
+        waitForPaneCount(count)
+    }
+
+    func waitForPaneCount(_ count: Int) {
+        let tables = app.tables.matching(identifier: "fileManager.tableView")
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+            tables.count == count && !app.buttons["fileManager.reactivateButton"].exists
+        }, object: nil)
+        wait(for: [ready], timeout: 10)
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    func waitForTransferToFinish() {
+        let complete = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+            !app.buttons["operationProgress.cancel"].exists && !app.sheets.firstMatch.exists &&
+                !app.dialogs.firstMatch.exists && leftPaneTable.isHittable
+        }, object: nil)
+        wait(for: [complete], timeout: 15)
+    }
+
+    private static let fixtureRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
 
     /// Creates a temporary directory for test fixtures and returns its path.
     /// Keep watched fixtures alive until the app has exited.
     func makeTemporaryDirectory(named name: String = "UITest") throws -> URL {
-        let url = FileManager.default.temporaryDirectory
+        precondition(!name.contains("/"))
+        let url = Self.fixtureRoot
             .appendingPathComponent("ShichiZipUITests-\(name)-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         directories.append(url)
         return url
     }
@@ -105,19 +155,6 @@ class ShichiZipUITestCase: XCTestCase {
     /// Creates a simple text file at the given URL.
     func createTextFile(at url: URL, content: String = "test content") throws {
         try content.write(to: url, atomically: true, encoding: .utf8)
-    }
-
-    /// Waits for a UI element to exist, with a configurable timeout.
-    @discardableResult
-    func waitForElement(_ element: XCUIElement,
-                        timeout: TimeInterval = 10,
-                        message: String? = nil) -> Bool
-    {
-        let exists = element.waitForExistence(timeout: timeout)
-        if !exists, let message {
-            XCTFail(message)
-        }
-        return exists
     }
 
     // MARK: - Archive Creation
@@ -191,9 +228,7 @@ class ShichiZipUITestCase: XCTestCase {
 
     /// Lists `.zip` fixture contents using the system-provided zipinfo.
     ///
-    /// All UI-test archive fixtures are `.zip` archives produced via `/usr/bin/zip`,
-    /// so zipinfo (shipped with macOS) is always sufficient. Do not branch on a
-    /// locally installed 7z binary; test behavior should not depend on developer tools.
+    /// Do not rely on a developer's locally installed 7z binary.
     func listArchiveContents(_ archiveURL: URL) throws -> String {
         try runUITestCLITool("/usr/bin/zipinfo",
                              arguments: ["-1", archiveURL.path],
@@ -227,16 +262,23 @@ class ShichiZipUITestCase: XCTestCase {
 
     // MARK: - File Polling
 
-    /// Polls for a file at `url` until it appears or `timeout` expires.
-    func waitForFile(at url: URL, timeout: TimeInterval = 15) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if FileManager.default.fileExists(atPath: url.path) {
-                return true
-            }
-            usleep(500_000)
+    func waitForFile(at url: URL, containing bytes: Data? = nil, timeout: TimeInterval = 15) -> Bool {
+        let ready = NSPredicate { _, _ in
+            if let bytes { return (try? Data(contentsOf: url)) == bytes }
+            return FileManager.default.fileExists(atPath: url.path)
         }
-        return false
+        if ready.evaluate(with: nil) { return true }
+        let expectation = XCTNSPredicateExpectation(predicate: ready, object: nil)
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    func checkFiles(_ contents: [String: String], in directory: URL) throws {
+        for (name, text) in contents {
+            let file = directory.appending(component: name)
+            XCTAssertTrue(waitForFile(at: file, containing: Data(text.utf8)), "Expected complete output: \(name)")
+        }
+        waitForTransferToFinish()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(), contents.keys.sorted())
     }
 }
 

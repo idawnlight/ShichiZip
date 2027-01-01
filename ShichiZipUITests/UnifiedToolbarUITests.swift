@@ -1,8 +1,6 @@
 import XCTest
 
 final class UnifiedToolbarUITests: ShichiZipUITestCase {
-    override var launchesInSetUp: Bool { false }
-
     func testUnifiedPathEditingDisplayModesAndGroupVisibility() throws {
         let root = try makeTemporaryDirectory(named: "ToolbarTitle").appending(component: "Toolbar")
         let directory = root.appendingPathComponent("child", isDirectory: true)
@@ -258,8 +256,6 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
 
 /// Use writable, normal defaults. Both style toggles and language writes must take effect.
 final class ToolbarStyleMenuUITests: ShichiZipUITestCase {
-    override var launchesInSetUp: Bool { false }
-
     func testToolbarStyleSubtitleAndLiveLanguageChanges() throws {
         let root = try makeTemporaryDirectory(named: "WindowSubtitle")
         let folder = root.appendingPathComponent("child", isDirectory: true)

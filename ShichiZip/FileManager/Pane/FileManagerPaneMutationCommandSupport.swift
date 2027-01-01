@@ -101,20 +101,17 @@ enum FileManagerPaneMutationCommandSupport {
         }
     }
 
-    static func extractHere(in pane: FileManagerPaneController) {
+    static func extractHere(in pane: FileManagerPaneController,
+                            refreshPaneDisplayingDirectory: @escaping @MainActor (URL) -> Void)
+    {
         if pane.isVirtualLocation {
-            let destinationURL = pane.archiveHostDirectory()
+            guard let input = pane.archiveOperationInput(for: .extract) else { return }
             Task { @MainActor [weak pane] in
                 guard let pane, let parentWindow = pane.view.window else { return }
                 do {
-                    let prepared = try pane.prepareExtraction(to: destinationURL,
-                                                              overwriteMode: .ask,
-                                                              inheritDownloadedFileQuarantine: SZSettings.bool(.inheritDownloadedFileQuarantine))
-                    try await ArchiveOperationRunner.run(operationTitle: SZL10n.string("progress.extracting"),
-                                                         parentWindow: parentWindow)
-                    { session in
-                        try prepared.perform(session: session)
-                    }
+                    let prepared = try pane.prepareExtraction(of: input, to: input.baseDirectoryURL)
+                    defer { refreshPaneDisplayingDirectory(prepared.destinationURL) }
+                    try await FileManagerArchiveCommandSupport.extractPreparedArchiveItems(prepared, parentWindow: parentWindow)
                 } catch {
                     showError(error,
                               in: pane)
@@ -129,6 +126,8 @@ enum FileManagerPaneMutationCommandSupport {
         Task { @MainActor [weak pane] in
             guard let pane, let parentWindow = pane.view.window else { return }
             do {
+                // Extract Here merges into an existing folder; a failure can leave earlier entries on disk.
+                defer { refreshPaneDisplayingDirectory(destinationURL) }
                 try await ArchiveOperationRunner.run(operationTitle: SZL10n.string("progress.extracting"),
                                                      parentWindow: parentWindow)
                 { session in
@@ -147,7 +146,6 @@ enum FileManagerPaneMutationCommandSupport {
                                                                                   settings: settings,
                                                                                   session: session)
                 }
-                pane.refresh()
             } catch {
                 showError(error,
                           in: pane)

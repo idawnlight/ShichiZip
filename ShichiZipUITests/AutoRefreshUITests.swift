@@ -1,8 +1,6 @@
 import XCTest
 
 final class AutoRefreshUITests: ShichiZipUITestCase {
-    override var launchesInSetUp: Bool { false }
-
     func testExternalChangesChecksumAndQuickLook() throws {
         let (archive, directory) = try makeTestArchive(named: "QuickLook", payloads: ["readme.txt": "Archive content for preview"])
         let existingFile = directory.appendingPathComponent("doomed.txt")

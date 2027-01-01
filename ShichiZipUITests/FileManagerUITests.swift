@@ -2,8 +2,6 @@ import XCTest
 
 /// Tests for the file manager window — the primary UI surface.
 final class FileManagerUITests: ShichiZipUITestCase {
-    override var launchesInSetUp: Bool { false }
-
     func testFileListNavigationRenameAndDeletePreview() throws {
         let parent = try makeTemporaryDirectory(named: "FileList")
         let child = parent.appendingPathComponent("child", isDirectory: true)
@@ -194,20 +192,39 @@ final class FileManagerUITests: ShichiZipUITestCase {
     }()
 }
 
-final class FileManagerHiddenColumnPreferencesUITests: ShichiZipUITestCase {
-    override var initialPreferences: [String: Any] {
-        [
-            "FileManager.IsDualPane": false,
+final class FileManagerTransferUITests: ShichiZipUITestCase {
+    func testHiddenColumnsHistoryTransfersAndPaneReactivation() throws {
+        let first = try makeTemporaryDirectory(named: "HiddenListViewColumns")
+        let second = try makeTemporaryDirectory(named: "History-Second")
+        let current = try makeTemporaryDirectory(named: "History-Current")
+        try Data([0x61]).write(to: first.appending(component: "alpha.bin"))
+        let copies = try makeTemporaryDirectory(named: "copy-destination")
+        let moves = try makeTemporaryDirectory(named: "move-destination")
+        try createTextFile(at: current.appending(component: "copy-source.txt"), content: "copied by paste")
+        try createTextFile(at: current.appending(component: "move-source.txt"), content: "moved by dialog")
+        try launch(preferences: [
+            "FileManager.IsDualPane": false, "FileManager.AutoRefresh": false,
             "FileManager.ListViewInfo.FSFolder": Self.hiddenSizeLayout,
-        ]
+        ])
+        step("Restore the hidden size column without reserving its width") {
+            navigateLeftPane(to: first.path)
+            checkHiddenSizeColumn()
+        }
+        try step("Delete two history entries across Cancel and a manual refresh") {
+            try checkFolderHistory(first: first, second: second, current: current)
+        }
+        try step("Copy and move via distinct File menu commands") {
+            try checkFileTransfers(in: current, copyTo: copies, moveTo: moves)
+        }
+        try step("Cancel the second move and refresh the source without a watcher", checkCancelledSecondMove)
+        try step("Reactivate a closed directory using its button and its address", checkReactivation)
+        step("Show, hide and restore the right pane without a reactivation overlay") {
+            waitForPaneCount(1)
+            for count in [2, 1, 2, 1] { toggleDualPane(expecting: count) }
+        }
     }
 
-    func testRestoresHiddenColumnsFromDefaults() throws {
-        let tempDir = try makeTemporaryDirectory(named: "HiddenListViewColumns")
-        try Data(repeating: 0x61, count: 1).write(to: tempDir.appendingPathComponent("alpha.bin"))
-
-        navigateLeftPane(to: tempDir.path)
-
+    private func checkHiddenSizeColumn() {
         let table = leftPaneTable
         XCTAssertTrue(table.waitForExistence(timeout: 10))
 

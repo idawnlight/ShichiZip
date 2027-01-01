@@ -1,8 +1,6 @@
 import XCTest
 
 final class LaunchOpenHUDUITests: ShichiZipUITestCase {
-    override var launchesInSetUp: Bool { false }
-
     func testExtractNowButtonExtractsArchive() throws {
         let fixture = try makeTestArchive(named: "launch-open-extract-now",
                                           payloads: ["payload.txt": "extract now"])
@@ -13,7 +11,7 @@ final class LaunchOpenHUDUITests: ShichiZipUITestCase {
         XCTAssertTrue(extractButton.waitForExistence(timeout: 10), "Extract Now should be visible")
         extractButton.click()
 
-        XCTAssertTrue(waitForFile(at: fixture.directory.appendingPathComponent("payload.txt")),
+        XCTAssertTrue(waitForFile(at: fixture.directory.appendingPathComponent("payload.txt"), containing: Data("extract now".utf8)),
                       "Extract Now should smart-extract the archive payload")
         XCTAssertEqual(try String(contentsOf: fixture.directory.appendingPathComponent("payload.txt"), encoding: .utf8), "extract now")
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.archive.path))
@@ -44,7 +42,7 @@ final class LaunchOpenHUDUITests: ShichiZipUITestCase {
                                    delaySeconds: 0.5,
                                    quitAfterLastWindowClosed: true)
 
-        XCTAssertTrue(waitForFile(at: fixture.directory.appendingPathComponent("countdown.txt"), timeout: 20),
+        XCTAssertTrue(waitForFile(at: fixture.directory.appendingPathComponent("countdown.txt"), containing: Data("countdown".utf8), timeout: 20),
                       "Countdown expiry should extract before the app is allowed to quit")
         XCTAssertEqual(try String(contentsOf: fixture.directory.appendingPathComponent("countdown.txt"), encoding: .utf8), "countdown")
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.archive.path))
@@ -57,10 +55,8 @@ final class LaunchOpenHUDUITests: ShichiZipUITestCase {
     {
         try launch(preferences: [
             "LaunchOpenDefaultAction": "extract",
-            "LaunchOpenRevealAfterExtract": false,
             "LaunchOpenBrowseModifier": "control",
             "SZLaunchOpenDelaySeconds": delaySeconds,
-            "MoveArchiveToTrashAfterExtraction": false,
             "QuitAfterLastWindowClosed": quitAfterLastWindowClosed,
         ], archive: archiveURL)
     }

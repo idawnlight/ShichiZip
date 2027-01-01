@@ -6,6 +6,26 @@
 import XCTest
 
 final class TransferPathValidationTests: XCTestCase {
+    func testRelativeDestinationsStayUnderSlashlessDirectoryAndSymlinkBases() async throws {
+        let root = try makeTemporaryDirectory(named: "relative-destination")
+        let directory = root.appending(component: "Actual #100%", directoryHint: .notDirectory)
+        let symlink = root.appending(component: "Presented", directoryHint: .notDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: directory)
+
+        for base in [directory, symlink] {
+            XCTAssertFalse(base.hasDirectoryPath)
+            let resolution = try await FileOperationDestinationResolver.resolveTarget(from: "./sub/../dest", relativeTo: base)
+            let destination = URL(filePath: base.path + "/dest", directoryHint: .isDirectory)
+            XCTAssertEqual(resolution.target, .directory(destination))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+
+            let archive = szStandardizedFileURL(fromUserPath: "result.7z", relativeTo: base, directoryHint: .notDirectory)
+            XCTAssertEqual(archive.path, base.path + "/result.7z")
+            XCTAssertFalse(archive.hasDirectoryPath)
+        }
+    }
+
     func testUserPathPreservesSystemSymlinkAndIgnoresBaseForAbsolutePaths() {
         let base = URL(filePath: "/tmp", directoryHint: .notDirectory)
         XCTAssertEqual(szStandardizedFileURL(fromUserPath: "dest", relativeTo: base).path, "/tmp/dest")

@@ -625,7 +625,9 @@ class FileManagerWindowController: NSWindowController, NSWindowDelegate, NSUserI
     }
 
     @objc func extractHere(_: Any?) {
-        activePane.extractSelectionHere()
+        FileManagerPaneMutationCommandSupport.extractHere(in: activePane) { [weak self] directory in
+            self?.refreshPaneDisplayingDirectory(directory)
+        }
     }
 
     @objc func refreshActivePane(_: Any?) {
@@ -659,7 +661,7 @@ class FileManagerWindowController: NSWindowController, NSWindowDelegate, NSUserI
             return
         }
 
-        FileManagerClipboardSupport.copySelection(from: activePane.snapshot)
+        FileManagerClipboardSupport.copySelection(from: activePane)
     }
 
     @objc func paste(_ sender: Any?) {
@@ -834,116 +836,73 @@ class FileManagerWindowController: NSWindowController, NSWindowDelegate, NSUserI
 
     private func performFileOperation(move: Bool) {
         let pane = activePane
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            await performFileOperation(move: move,
-                                       from: pane)
-        }
-    }
-
-    private func performFileOperation(move: Bool,
-                                      from pane: FileManagerPaneController) async
-    {
-        let snapshot = pane.snapshot
-
-        if snapshot.isVirtualLocation {
+        if pane.isVirtualLocation {
             if move {
-                showUnsupportedOperationAlert("Moving items from an open archive is not implemented yet. Use Copy to extract them out first.")
+                szPresentMessage(title: SZL10n.string("fileop.notSupportedForFolder"), for: window)
                 return
             }
+            FileManagerArchiveCommandSupport.copyArchiveItems(
+                from: pane,
+                action: .copy,
+                inactivePaneSnapshot: inactivePane?.snapshot,
+                parentWindow: window,
+                refreshPaneDisplayingDirectory: refreshPaneDisplayingDirectory,
+                showError: showErrorAlert,
+            )
+            return
+        }
 
-            guard snapshot.capabilities.canCopySelection, let destinationSelection = await promptForFileOperationDestination(forMove: false,
-                                                                                                                             sourcePane: pane)
+        let items = pane.selectedFileSystemItems()
+        guard !items.isEmpty else { return }
+        let sourceURLs = items.map(\.url.standardizedFileURL)
+        let baseDirectoryURL = pane.currentDirectoryURL
+        let defaultPath = FileManagerArchiveCommandSupport.suggestedDestinationPath(baseDirectoryURL: baseDirectoryURL,
+                                                                                    inactivePaneSnapshot: inactivePane?.snapshot)
+        let sourceInfo = FileManagerItemPresentation.fileSystemOperationSourceInfo(location: baseDirectoryURL.path,
+                                                                                   items: items,
+                                                                                   previewItemLimit: 5)
+        let prompt = FileOperationDestinationPrompt(move: move,
+                                                    baseDirectoryURL: baseDirectoryURL,
+                                                    defaultPath: defaultPath,
+                                                    sourceInfo: sourceInfo,
+                                                    sourceURLs: sourceURLs)
+
+        Task { @MainActor [weak self, weak pane] in
+            guard let self, let parentWindow = window,
+                  let destination = await prompt.run(for: parentWindow), let pane
             else { return }
-            let unresolvedDestinationTarget = destinationSelection.target
 
-            let destinationTarget: FileOperationDestinationTarget
             do {
-                destinationTarget = try FileOperationDestinationResolver.prepare(unresolvedDestinationTarget)
-            } catch {
-                showErrorAlert(error)
-                return
-            }
-
-            switch destinationTarget {
-            case let .directory(destURL):
-                guard let parentWindow = window else { return }
-                do {
-                    let prepared = try pane.prepareSelectedItemExtraction(to: destURL,
-                                                                          overwriteMode: .ask)
-                    let outputURLs = try await ArchiveOperationRunner.run(operationTitle: SZL10n.string("fileop.copying"),
-                                                                          parentWindow: parentWindow)
+                switch destination {
+                case let .directory(destURL):
+                    let dragOperation: NSDragOperation = move ? .move : .copy
+                    let operationTitle = SZL10n.string(move ? "fileop.moving" : "fileop.copying")
+                    // A later item can fail or be cancelled after earlier items reached disk.
+                    defer { refreshAfterFilesystemTransfer(from: pane, to: destURL, operation: dragOperation) }
+                    let writtenURLs = try await ArchiveOperationRunner.run(operationTitle: operationTitle,
+                                                                           parentWindow: parentWindow)
                     { session in
-                        try prepared.perform(session: session,
-                                             collectOutputURLs: destinationSelection.shouldRevealAfterTransfer)
+                        guard !session.shouldCancel() else { throw CocoaError(.userCancelled) }
+                        try FileManager.default.createDirectory(at: destURL, withIntermediateDirectories: true)
+                        return try FileOperationFileSystemTransfer.perform(sourceURLs,
+                                                                           to: destURL,
+                                                                           operation: dragOperation,
+                                                                           session: session)
                     }
-                    refreshPaneDisplayingDirectory(destURL)
-                    if destinationSelection.shouldRevealAfterTransfer {
-                        FileOperationTransferReveal.reveal(outputURLs: outputURLs,
-                                                           in: destURL)
+                    if prompt.shouldRevealAfterTransfer {
+                        FileOperationTransferReveal.reveal(outputURLs: writtenURLs, in: destURL)
                     }
-                } catch {
-                    showErrorAlert(error)
-                }
-            case .archive:
-                showUnsupportedOperationAlert("Copying items from an open archive directly into another archive is not implemented yet.")
-            }
-            return
-        }
-
-        let sourceURLs = snapshot.selection.fileURLs
-        guard !sourceURLs.isEmpty, let destinationSelection = await promptForFileOperationDestination(forMove: move,
-                                                                                                      sourcePane: pane)
-        else { return }
-        let destinationTarget = destinationSelection.target
-        guard validateTransferDestination(destinationTarget,
-                                          sourceURLs: sourceURLs,
-                                          move: move,
-                                          presentingIn: window)
-        else {
-            return
-        }
-
-        let preparedDestinationTarget: FileOperationDestinationTarget
-        do {
-            preparedDestinationTarget = try FileOperationDestinationResolver.prepare(destinationTarget)
-        } catch {
-            showErrorAlert(error)
-            return
-        }
-
-        switch preparedDestinationTarget {
-        case let .directory(destURL):
-            let dragOperation: NSDragOperation = move ? .move : .copy
-            let operationTitle = SZL10n.string(move ? "fileop.moving" : "fileop.copying")
-            guard let parentWindow = window else { return }
-            do {
-                defer {
-                    refreshAfterFilesystemTransfer(from: pane,
-                                                   to: destURL,
-                                                   operation: dragOperation)
-                }
-                let writtenURLs = try await ArchiveOperationRunner.run(operationTitle: operationTitle,
-                                                                       parentWindow: parentWindow)
-                { session in
-                    try FileOperationFileSystemTransfer.perform(sourceURLs,
-                                                                to: destURL,
-                                                                operation: dragOperation,
-                                                                session: session)
-                }
-                if destinationSelection.shouldRevealAfterTransfer {
-                    FileOperationTransferReveal.reveal(outputURLs: writtenURLs, in: destURL)
+                case let .archive(archiveURL, subdir):
+                    performArchiveDestinationTransfer(sourceURLs,
+                                                      from: pane,
+                                                      toArchiveURL: archiveURL,
+                                                      subdir: subdir,
+                                                      move: move,
+                                                      shouldRevealAfterTransfer: prompt.shouldRevealAfterTransfer)
                 }
             } catch {
                 showErrorAlert(error)
             }
-        case let .archive(archiveURL, subdir):
-            performArchiveDestinationTransfer(sourceURLs,
-                                              from: pane,
-                                              toArchiveURL: archiveURL,
-                                              subdir: subdir,
-                                              move: move,
-                                              shouldRevealAfterTransfer: destinationSelection.shouldRevealAfterTransfer)
         }
     }
 
@@ -1030,64 +989,6 @@ class FileManagerWindowController: NSWindowController, NSWindowDelegate, NSUserI
                                              context: commandValidationContext)
     }
 
-    private func suggestedDestinationPath(for sourcePane: FileManagerPaneController) -> String {
-        if let otherSnapshot = inactivePane?.snapshot {
-            if let archivePath = otherSnapshot.currentArchiveDestinationDisplayPath {
-                return szNormalizedDestinationDisplayPath(archivePath)
-            }
-
-            if !otherSnapshot.isVirtualLocation {
-                return szNormalizedDestinationDisplayPath(otherSnapshot.currentDirectoryURL.standardizedFileURL.path)
-            }
-        }
-
-        return szNormalizedDestinationDisplayPath(sourcePane.snapshot.currentDirectoryURL.standardizedFileURL.path)
-    }
-
-    private func promptForFileOperationDestination(forMove move: Bool,
-                                                   sourcePane: FileManagerPaneController) async -> (target: FileOperationDestinationTarget,
-                                                                                                    shouldRevealAfterTransfer: Bool)?
-    {
-        let sourceSnapshot = sourcePane.snapshot
-        let defaultPath = suggestedDestinationPath(for: sourcePane)
-        let infoText = sourceSnapshot.fileOperationInfoText
-
-        let prompt = FileOperationDestinationPrompt(move: move,
-                                                    sourcePane: sourcePane,
-                                                    defaultPath: defaultPath,
-                                                    infoText: infoText)
-        { [weak self] destinationTarget in
-            guard let self else { return false }
-            return validateTransferDestination(destinationTarget,
-                                               sourceURLs: sourceSnapshot.selection.fileURLs,
-                                               move: move,
-                                               presentingIn: nil)
-        }
-
-        guard let target = await prompt.run(for: window) else {
-            return nil
-        }
-        return (target: target,
-                shouldRevealAfterTransfer: prompt.shouldRevealAfterTransfer)
-    }
-
-    private func validateTransferDestination(_ destinationTarget: FileOperationDestinationTarget,
-                                             sourceURLs: [URL],
-                                             move: Bool,
-                                             presentingIn presentingWindow: NSWindow?) -> Bool
-    {
-        guard let conflict = FileManagerTransferDestinationValidation.conflict(sourceURLs: sourceURLs,
-                                                                               destinationTarget: destinationTarget)
-        else {
-            return true
-        }
-
-        FileManagerTransferDestinationValidation.present(conflict,
-                                                         operation: move ? .move : .copy,
-                                                         in: presentingWindow)
-        return false
-    }
-
     private func performArchiveDestinationTransfer(_ sourceURLs: [URL],
                                                    from sourcePane: FileManagerPaneController,
                                                    toArchiveURL archiveURL: URL,
@@ -1095,25 +996,33 @@ class FileManagerWindowController: NSWindowController, NSWindowDelegate, NSUserI
                                                    move: Bool,
                                                    shouldRevealAfterTransfer: Bool)
     {
-        let hasConflictingOpenNestedArchive =
-            FileManagerNestedArchiveConflictDetector.hasConflictingOpenInstance(
+        let confirmation = FileOperationArchiveTransferConfirmation(sourceURLs: sourceURLs,
+                                                                    archiveName: archiveURL.lastPathComponent,
+                                                                    targetSubdir: subdir,
+                                                                    operation: move ? .move : .copy)
+        confirmation.present(on: window) { [weak self, weak sourcePane] confirmed in
+            guard confirmed, let self, let sourcePane, let window else { return }
+            // Resolve both open and closed targets only after the user accepts the same warnings.
+            let hasConflict = FileManagerNestedArchiveConflictDetector.hasConflictingOpenInstance(
                 for: .root(topLevelArchiveURL: archiveURL),
                 in: windowCoordinator.archiveCoordinationSnapshots(),
             )
-        FileOperationArchiveDestinationTransfer.perform(sourceURLs,
-                                                        from: sourcePane,
-                                                        toArchiveURL: archiveURL,
-                                                        subdir: subdir,
-                                                        move: move,
-                                                        candidatePanes: archiveCoordinationPaneControllers,
-                                                        hasConflictingOpenNestedArchive: hasConflictingOpenNestedArchive,
-                                                        parentWindow: window,
-                                                        onSuccess: {
-                                                            if shouldRevealAfterTransfer {
-                                                                NSWorkspace.shared.activateFileViewerSelecting([archiveURL])
-                                                            }
-                                                        }) { [weak self] error in
-            self?.showErrorAlert(error)
+            FileOperationArchiveDestinationTransfer.performConfirmed(
+                sourceURLs,
+                from: sourcePane,
+                toArchiveURL: archiveURL,
+                subdir: subdir,
+                move: move,
+                candidatePanes: archiveCoordinationPaneControllers,
+                hasConflictingOpenNestedArchive: hasConflict,
+                parentWindow: window,
+                onSuccess: {
+                    if shouldRevealAfterTransfer {
+                        NSWorkspace.shared.activateFileViewerSelecting([archiveURL])
+                    }
+                },
+                showError: showErrorAlert,
+            )
         }
     }
 
@@ -1134,12 +1043,6 @@ class FileManagerWindowController: NSWindowController, NSWindowDelegate, NSUserI
 
     private func showErrorAlert(_ error: Error) {
         szPresentError(error, for: window)
-    }
-
-    private func showUnsupportedOperationAlert(_ message: String) {
-        szPresentMessage(title: SZL10n.string("app.fileManager.operationNotAvailable"),
-                         message: message,
-                         for: window)
     }
 }
 

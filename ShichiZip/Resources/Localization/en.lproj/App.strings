@@ -83,8 +83,6 @@
 "app.fileManager.alert.thisArchiveFormat" = "This archive format";
 "app.fileManager.archiveTransfer.addMultiple" = "Add %d item(s) to archive?";
 "app.fileManager.archiveTransfer.addSingle" = "Add \"%@\" to archive?";
-"app.fileManager.archiveTransfer.archive" = "Archive: %@";
-"app.fileManager.archiveTransfer.folder" = "Folder: %@";
 "app.fileManager.archiveTransfer.moveMultiple" = "Move %d item(s) to archive?";
 "app.fileManager.archiveTransfer.moveSingle" = "Move \"%@\" to archive?";
 "app.fileManager.archiveTransfer.replaceWarning" = "Existing entries with the same name in that location will be replaced without another prompt.";
@@ -110,10 +108,7 @@
 "app.fileManager.error.noAppToOpen" = "No application is available to open \"%@\".";
 "app.fileManager.error.noArchiveItemsToExtract" = "There are no archive items to extract.";
 "app.fileManager.error.noArchiveOpen" = "No archive is open.";
-"app.fileManager.error.pathNotFound" = "The path \"%@\" does not exist.";
-"app.fileManager.error.selectArchiveItems" = "Select one or more archive items first.";
 "app.fileManager.fileManager" = "File Manager";
-"app.fileManager.operationNotAvailable" = "Operation Not Available";
 "app.fileManager.quickLook.cannotPreview" = "The current selection cannot be previewed.";
 "app.fileManager.quickLook.cannotPreviewArchive" = "The current archive selection cannot be previewed.";
 "app.fileManager.quickLook.combinedSizeLimit" = "Quick Look previews from archives are limited to %@ for the current selection. The selected files total %@.";
@@ -276,6 +271,9 @@
 "fileop.copying" = "Copying…";
 "fileop.moving" = "Moving…";
 "fileop.renaming" = "Renaming…";
+
+"menu.copyTo" = "Copy To…";
+"menu.moveTo" = "Move To…";
 
 "progress.elapsedTime" = "Elapsed:";
 "progress.opening" = "Opening…";

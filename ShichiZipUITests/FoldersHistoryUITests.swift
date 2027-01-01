@@ -1,109 +1,44 @@
 import XCTest
 
-/// Tests for the Folders History dialog (View ▸ Folders History…).
-///
-/// The dialog is an editor over the active pane's recent-directory
-/// history: deleting an entry edits that list. Those edits are the
-/// source of truth and must persist regardless of how the dialog is
-/// dismissed — Cancel means "do not navigate", not "discard my edits".
-/// This regression test pins that contract.
-final class FoldersHistoryUITests: ShichiZipUITestCase {
-    private static let viewMenu = "View"
-    private static let foldersHistoryItem = "Folders History..."
-
-    /// Deleting an entry and then dismissing with Cancel must still drop
-    /// that entry from the recent-directory history.
-    ///
-    /// Seeds three distinct directories, deletes the oldest — a
-    /// non-current entry, so directory auto-refresh cannot silently
-    /// re-record it between Cancel and reopening — clicks Cancel, then
-    /// reopens and asserts the surviving count is one lower. Fails before
-    /// the fix (Cancel discards the deletion), passes after.
-    func testDeletingEntryThenCancellingPersistsTheDeletion() throws {
-        let first = try makeTemporaryDirectory(named: "History-First")
-        let second = try makeTemporaryDirectory(named: "History-Second")
-        let third = try makeTemporaryDirectory(named: "History-Third")
-
-        // Seed history most-recent-first: [third, second, first, …].
-        navigate(to: first)
+extension FileManagerTransferUITests {
+    /// Cancel dismisses navigation but commits edits to the history itself.
+    func checkFolderHistory(first: URL, second: URL, current: URL) throws {
         navigate(to: second)
-        navigate(to: third)
-
+        navigate(to: current)
         openFoldersHistory()
         let initialCount = try folderHistoryCount()
-        XCTAssertGreaterThanOrEqual(initialCount, 3,
-                                    "Navigating three directories should seed at least three history entries")
-
-        // Delete `first`: the oldest entry, never the current directory,
-        // so an auto-refresh cannot re-record it after we cancel.
-        let firstCell = historyCell(endingWith: first.lastPathComponent)
-        XCTAssertTrue(firstCell.waitForExistence(timeout: 5),
-                      "The seeded directory should be listed in the dialog")
-        firstCell.click()
-        deleteButton.click()
-        waitForFolderHistoryCount(initialCount - 1,
-                                  message: "Deleting an entry should drop the in-dialog count immediately")
-
-        cancelButton.click()
-
+        XCTAssertGreaterThanOrEqual(initialCount, 3)
+        func delete(_ directory: URL, remaining: Int) {
+            let row = historyCell(endingWith: directory.lastPathComponent)
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.click()
+            deleteButton.click()
+            waitForFolderHistoryCount(remaining, message: "Deleting an entry must update the count immediately")
+            XCTAssertFalse(row.exists)
+            cancelButton.click()
+            waitForRemoval(foldersHistoryTable)
+            XCTAssertEqual(leftPanePathField.value as? String, current.path)
+        }
+        delete(first, remaining: initialCount - 1)
         openFoldersHistory()
-        let persistedCount = try folderHistoryCount()
-        XCTAssertEqual(persistedCount, initialCount - 1,
-                       "Cancelling after a delete must still persist the deletion")
-        XCTAssertFalse(historyCell(endingWith: first.lastPathComponent).exists,
-                       "The deleted directory must not reappear after Cancel")
+        XCTAssertEqual(try folderHistoryCount(), initialCount - 1)
+        XCTAssertFalse(historyCell(endingWith: first.lastPathComponent).exists)
+        delete(current, remaining: initialCount - 2)
 
-        cancelButton.click()
-    }
-
-    /// Refreshing a directory must not re-record it as a recent visit, so
-    /// deleting the *current* directory from the dialog sticks even when
-    /// the pane subsequently refreshes.
-    ///
-    /// Deletes the current directory, dismisses with Cancel, then forces a
-    /// refresh — synchronised on a freshly added marker file so the reload
-    /// has demonstrably completed — and asserts the directory does not
-    /// reappear. Fails before the fix (the refresh re-records the current
-    /// directory), passes after.
-    func testRefreshingDoesNotResurrectADeletedCurrentDirectory() throws {
-        let older = try makeTemporaryDirectory(named: "Refresh-Older")
-        let current = try makeTemporaryDirectory(named: "Refresh-Current")
-
-        navigate(to: older)
-        navigate(to: current) // `current` is now the current directory and history's front.
-
-        openFoldersHistory()
-        let initialCount = try folderHistoryCount()
-        XCTAssertGreaterThanOrEqual(initialCount, 2,
-                                    "Navigating two directories should seed at least two history entries")
-
-        let currentCell = historyCell(endingWith: current.lastPathComponent)
-        XCTAssertTrue(currentCell.waitForExistence(timeout: 5),
-                      "The current directory should be listed in the dialog")
-        currentCell.click()
-        deleteButton.click()
-        waitForFolderHistoryCount(initialCount - 1,
-                                  message: "Deleting an entry should drop the in-dialog count immediately")
-        cancelButton.click()
-
-        // Force a refresh of the still-displayed current directory and wait
-        // for it to finish by observing a newly added marker file.
-        try createTextFile(at: current.appendingPathComponent("marker.txt"))
+        let marker = leftPaneTable.cells.staticTexts["marker.txt"]
+        try createTextFile(at: current.appending(component: "marker.txt"))
+        XCTAssertFalse(marker.exists, "Auto Refresh must be disabled")
         refreshActivePane()
-        XCTAssertTrue(leftPaneTable.cells.staticTexts["marker.txt"].waitForExistence(timeout: 10),
-                      "Refresh should reload the current directory and surface the new file")
-
+        XCTAssertTrue(marker.waitForExistence(timeout: 10))
         openFoldersHistory()
-        let persistedCount = try folderHistoryCount()
-        XCTAssertEqual(persistedCount, initialCount - 1,
-                       "Refreshing the current directory must not re-record it after deletion")
-        XCTAssertFalse(historyCell(endingWith: current.lastPathComponent).exists,
-                       "The deleted current directory must not reappear after a refresh")
-
+        XCTAssertEqual(try folderHistoryCount(), initialCount - 2)
+        XCTAssertFalse(historyCell(endingWith: first.lastPathComponent).exists)
+        XCTAssertFalse(historyCell(endingWith: current.lastPathComponent).exists)
+        XCTAssertTrue(historyCell(endingWith: second.lastPathComponent).exists)
         cancelButton.click()
+        waitForRemoval(foldersHistoryTable)
+        XCTAssertEqual(leftPanePathField.value as? String, current.path)
     }
-
-    // MARK: - Helpers
 
     private var foldersHistoryTable: XCUIElement {
         app.tables.matching(identifier: "foldersHistory.tableView").firstMatch
@@ -140,15 +75,15 @@ final class FoldersHistoryUITests: ShichiZipUITestCase {
     }
 
     private func openFoldersHistory() {
-        app.menuBars.menuBarItems[Self.viewMenu].click()
-        app.menuBars.menuBarItems[Self.viewMenu].menus.menuItems[Self.foldersHistoryItem].click()
+        app.menuBars.menuBarItems["View"].click()
+        app.menuBars.menuBarItems["View"].menus.menuItems["Folders History…"].click()
         XCTAssertTrue(foldersHistoryTable.waitForExistence(timeout: 10),
                       "Folders History dialog should appear")
     }
 
     private func refreshActivePane() {
-        app.menuBars.menuBarItems[Self.viewMenu].click()
-        app.menuBars.menuBarItems[Self.viewMenu].menus.menuItems["Refresh"].click()
+        app.menuBars.menuBarItems["View"].click()
+        app.menuBars.menuBarItems["View"].menus.menuItems["Refresh"].click()
     }
 
     private func folderHistoryCount() throws -> Int {

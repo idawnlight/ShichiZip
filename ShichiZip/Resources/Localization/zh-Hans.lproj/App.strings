@@ -83,8 +83,6 @@
 "app.fileManager.alert.thisArchiveFormat" = "此压缩格式";
 "app.fileManager.archiveTransfer.addMultiple" = "将 %d 个项目添加到压缩包？";
 "app.fileManager.archiveTransfer.addSingle" = "将「%@」添加到压缩包？";
-"app.fileManager.archiveTransfer.archive" = "压缩包：%@";
-"app.fileManager.archiveTransfer.folder" = "文件夹：%@";
 "app.fileManager.archiveTransfer.moveMultiple" = "将 %d 个项目移动到压缩包？";
 "app.fileManager.archiveTransfer.moveSingle" = "将「%@」移动到压缩包？";
 "app.fileManager.archiveTransfer.replaceWarning" = "该位置中同名的现有条目将被替换，不再另行提示。";
@@ -110,10 +108,7 @@
 "app.fileManager.error.noAppToOpen" = "没有可用于打开「%@」的应用程序。";
 "app.fileManager.error.noArchiveItemsToExtract" = "没有可解压的压缩包项目。";
 "app.fileManager.error.noArchiveOpen" = "没有打开的压缩包。";
-"app.fileManager.error.pathNotFound" = "路径「%@」不存在。";
-"app.fileManager.error.selectArchiveItems" = "请先选择一个或多个压缩包项目。";
 "app.fileManager.fileManager" = "文件管理器";
-"app.fileManager.operationNotAvailable" = "操作不可用";
 "app.fileManager.quickLook.cannotPreview" = "当前选择无法预览。";
 "app.fileManager.quickLook.cannotPreviewArchive" = "当前压缩包选择无法预览。";
 "app.fileManager.quickLook.combinedSizeLimit" = "当前选择的快速查看预览限制为 %@，已选文件合计 %@。";
@@ -284,6 +279,8 @@
 "fileop.moving" = "正在移动…";
 "fileop.renaming" = "正在重命名…";
 
+"menu.copyTo" = "复制到…";
+"menu.moveTo" = "移动到…";
 "menu.openOutside" = "在外部打开";
 
 "progress.opening" = "正在打开…";

@@ -1,7 +1,7 @@
 import XCTest
 
-final class OperationProgressWindowUITests: ShichiZipUITestCase {
-    func testRealUnreadableInputProducesAcknowledgedWarningOutcome() throws {
+extension CompressDialogUITests {
+    func checkUnreadableInput() throws {
         let tempDirectory = try makeTemporaryDirectory(named: "ProgressWarnings")
         let readableURL = tempDirectory.appendingPathComponent("readable.txt")
         let unreadableURL = tempDirectory.appendingPathComponent("unreadable.txt")
@@ -9,10 +9,10 @@ final class OperationProgressWindowUITests: ShichiZipUITestCase {
         try createTextFile(at: unreadableURL, content: "must not be archived")
         try FileManager.default.setAttributes([.posixPermissions: 0],
                                               ofItemAtPath: unreadableURL.path)
-        addTeardownBlock {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600],
-                                                   ofItemAtPath: unreadableURL.path)
+        defer {
+            XCTAssertNoThrow(try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: unreadableURL.path))
         }
+        XCTAssertFalse(FileManager.default.isReadableFile(atPath: unreadableURL.path), "The warning fixture must be unreadable")
 
         navigateLeftPane(to: tempDirectory.path)
         let table = leftPaneTable
@@ -94,7 +94,7 @@ final class OperationProgressWindowUITests: ShichiZipUITestCase {
         let archivedPaths = try listArchiveContents(archiveURL)
             .split(whereSeparator: \.isNewline)
             .map(String.init)
-        XCTAssertTrue(archivedPaths.contains(readableURL.lastPathComponent))
-        XCTAssertFalse(archivedPaths.contains(unreadableURL.lastPathComponent))
+        XCTAssertEqual(archivedPaths, [readableURL.lastPathComponent])
+        XCTAssertTrue(leftPaneTable.isHittable)
     }
 }

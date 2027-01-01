@@ -9,6 +9,80 @@ import XCTest
 
 @MainActor
 final class FileManagerTransferTests: XCTestCase {
+    nonisolated func testDestinationProbeRecognizesEncryptedArchiveWithoutPrompting() async throws {
+        let archiveURL = try makeArchive(named: "encrypted-target", password: "test-password", encryptFileNames: true)
+        let directory = archiveURL.deletingLastPathComponent()
+        let resolution = try await FileOperationDestinationResolver.resolveTarget(
+            from: archiveURL.lastPathComponent + "/inside/docs/",
+            relativeTo: directory,
+        )
+        XCTAssertEqual(resolution.target, .archive(archiveURL: archiveURL, subdir: "inside/docs"))
+        XCTAssertNil(resolution.conflict)
+        XCTAssertEqual(resolution.base, resolution.target)
+    }
+
+    nonisolated func testDestinationProbeRejectsInvalidFilesAndDoesNotCreateFolders() async throws {
+        let directory = try makeTemporaryDirectory(named: "test-destination-probe")
+        try Data("not an archive".utf8).write(to: directory.appending(component: "fake.7z"))
+        let cases: [(String, String, Int, String?)] = [
+            ("fake.7z", NSPOSIXErrorDomain, Int(ENOTDIR), "fake.7z"),
+            ("fake.7z/docs", NSPOSIXErrorDomain, Int(ENOTDIR), "fake.7z"),
+            ("missing.7z/docs", NSCocoaErrorDomain, NSFileNoSuchFileError, "missing.7z"),
+            ("missing.7z/inner.zip/docs", NSCocoaErrorDomain, NSFileNoSuchFileError, "missing.7z"),
+            ("", NSCocoaErrorDomain, NSFileNoSuchFileError, nil),
+        ]
+        for (path, domain, code, component) in cases {
+            do {
+                _ = try await FileOperationDestinationResolver.resolveTarget(from: path, relativeTo: directory)
+                XCTFail("Accepted an invalid destination: \(path)")
+            } catch {
+                let failure = error as NSError
+                XCTAssertEqual(failure.domain, domain)
+                XCTAssertEqual(failure.code, code)
+                XCTAssertEqual(failure.userInfo[NSFilePathErrorKey] as? String, component.map { directory.appending(component: $0).path })
+                if component != nil { XCTAssertNil(failure.userInfo[NSLocalizedDescriptionKey]) }
+            }
+        }
+        let resolution = try await FileOperationDestinationResolver.resolveTarget(
+            from: "folder/",
+            relativeTo: directory,
+            separateFolder: ExtractDestinationFolder(isEnabled: true, name: "payload"),
+        )
+        let folder = directory.appending(component: "folder", directoryHint: .isDirectory)
+        XCTAssertEqual(resolution.base, .directory(folder))
+        XCTAssertEqual(resolution.target, .directory(folder.appending(component: "payload", directoryHint: .isDirectory)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testCancelledProbeIsNotAnEncryptedArchiveAndCannotCreateOutput() async throws {
+        let directory = try makeTemporaryDirectory(named: "cancelled-destination-probe")
+        let probe = Task {
+            try await FileOperationDestinationResolver.resolveTarget(from: "new-folder", relativeTo: directory)
+        }
+        probe.cancel()
+        do {
+            _ = try await probe.value
+            XCTFail("Cancelled probe returned a destination")
+        } catch {
+            XCTAssertTrue(szIsUserCancellation(error))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(component: "new-folder").path))
+    }
+
+    func testArchiveTransferWithoutConfirmationWindowCannotProceed() {
+        let urls = [URL(filePath: "/tmp/source.txt", directoryHint: .notDirectory)]
+        let copy = FileOperationArchiveTransferConfirmation(sourceURLs: urls, archiveName: "test.7z", targetSubdir: "docs", operation: .copy)
+        let move = FileOperationArchiveTransferConfirmation(sourceURLs: urls, archiveName: "test.7z", targetSubdir: "docs", operation: .move)
+        XCTAssertTrue(move.warningMessage.hasPrefix(copy.warningMessage))
+        XCTAssertNotEqual(move.warningMessage, copy.warningMessage)
+        XCTAssertEqual(move.detailRows.map(\.value), ["test.7z", "docs"])
+        for confirmation in [copy, move] {
+            var accepted: Bool?
+            XCTAssertFalse(confirmation.present(on: nil) { accepted = $0 })
+            XCTAssertEqual(accepted, false)
+        }
+    }
+
     func testTransferErrorsBridgeThePathWithoutRepeatingItAsTheReason() throws {
         let root = try makeTemporaryDirectory(named: "transfer-native-errors")
         let file = root.appending(component: "file")
