@@ -7,6 +7,32 @@
 
 @implementation BridgePreferencesCacheTests
 
+- (void)testUpstreamEscapesAreDecodedBeforeSubstitutingArchivePaths {
+    XCTAssertEqualObjects(SZDecodedUpstreamTemplate(@"one\\r\\ntwo\\n\\t{0}"), @"one\r\ntwo\n\t{0}");
+    id<SZPreferences> defaults = SZSharedPreferences();
+    if (!defaults.inMemory) {
+        XCTFail(@"Test host must install in-memory preferences");
+        return;
+    }
+    id originalLanguage = [defaults objectForKey:@"LanguageOverride"];
+    NSString* key = @"archive.cannotUpdateFile";
+    NSString* path = @"/tmp/\\new\\tab\\r\\n{0}%@.7z";
+    @try {
+        for (NSString* language in @[ @"de", @"ja", @"fr", @"ru" ]) {
+            [defaults setObject:language forKey:@"LanguageOverride"];
+            NSString* text = SZLocalizedStringIfPresent(key, NO);
+            XCTAssertTrue([text containsString:@"\n"], @"%@", language);
+            XCTAssertFalse([text containsString:@"\\n"], @"%@", language);
+            NSString* message = SZLocalizedStringWithFirstPlaceholder(key, path);
+            XCTAssertTrue([message containsString:path], @"%@", language);
+            XCTAssertEqualObjects(message, [text stringByReplacingOccurrencesOfString:@"{0}" withString:path]);
+        }
+    } @finally {
+        [defaults setObject:originalLanguage forKey:@"LanguageOverride"];
+        SZLocalizedString(key);
+    }
+}
+
 - (void)testCachedDefaultsAndLocalizationRefreshAfterLanguageChanges {
     id<SZPreferences> defaults = SZSharedPreferences();
     if (!defaults.inMemory) {

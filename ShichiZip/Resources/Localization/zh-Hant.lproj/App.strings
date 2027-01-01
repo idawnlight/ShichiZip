@@ -1,19 +1,17 @@
 "app.choose" = "選擇";
 "app.chooseDestination" = "選擇目的地資料夾：";
+"app.labelColon" = "%@：";
 "app.optional" = "選用";
 "app.reenterPassword" = "重新輸入密碼";
 
 "app.archive.error.addSourcesDifferentFolders" = "加入已開啟壓縮檔的所有項目都必須來自同一個資料夾。";
 "app.archive.error.cancelled" = "已取消";
-"app.archive.error.compressionCancelled" = "壓縮已取消";
 "app.archive.error.compressionFailedFormat" = "壓縮失敗 (0x%08X)";
 "app.archive.error.errorNumberPrefix" = "錯誤 #";
 "app.archive.error.extractionFailed" = "解壓縮失敗";
 "app.archive.error.failedToInitCodecs" = "無法初始化編解碼器";
 "app.archive.error.failedToOpenFormat" = "無法開啟壓縮檔 (0x%08X)";
 "app.archive.error.hashFailed" = "雜湊值計算失敗";
-"app.archive.error.hashOpenFailed" = "無法開啟檔案進行雜湊值計算。";
-"app.archive.error.hashScanFailed" = "無法掃描檔案進行雜湊值計算。";
 "app.archive.error.invalidItemName" = "壓縮檔項目名稱無效。";
 "app.archive.error.invalidItemSelection" = "壓縮檔項目選取無效。";
 "app.archive.error.invalidOpenType" = "壓縮檔開啟類型無效：%@";
@@ -23,9 +21,9 @@
 "app.archive.error.missingNestedArchive" = "找不到已更新的內層壓縮檔。";
 "app.archive.error.missingWindowsSFX" = "應用程式套件中缺少 Windows 自解壓縮檔 (SFX) 模組。";
 "app.archive.error.operationCancelled" = "操作已取消";
-"app.archive.error.operationFailedFormat" = "操作失敗 (0x%08X)";
 "app.archive.error.sfxCannotSplitVolumes" = "Windows 自解壓縮檔 (SFX) 無法分割成多個分卷。";
 "app.archive.error.sfxUnsupportedMethod" = "所選壓縮方法不支援 Windows 自解壓縮檔 (SFX)。";
+"app.archive.error.testFailed" = "壓縮檔測試失敗";
 "app.archive.error.zipPasswordRequiresEncryption" = "已提供密碼，但未選擇 Zip 加密方式。建立壓縮檔前，請指定要使用 AES-256 (建議) 或 ZipCrypto。";
 "app.archive.password.enterForArchive" = "輸入「%@」的密碼。";
 "app.archive.updateEncryption.none" = "無";
@@ -205,9 +203,7 @@
 "app.settings.launchOpen.cancelWindow" = "取消等待時間：";
 "app.settings.launchOpen.cancelWindow.secondsSuffix" = "秒";
 "app.settings.launchOpen.extractImmediately" = "立即解壓縮（自動解壓縮）";
-"app.settings.launchOpen.modifier.none" = "無";
 "app.settings.launchOpen.modifierToInvert" = "改為瀏覽的輔助鍵：";
-"app.settings.launchOpen.revealAfterExtract" = "完成後在 Finder 中顯示解壓縮項目";
 "app.settings.launchOpen.showContents" = "顯示內容";
 "app.settings.limitTo" = "限制為";
 "app.settings.makeDefault" = "設為預設";
@@ -243,7 +239,6 @@
 "app.settings.workingFolderTitle" = "暫存壓縮檔的工作資料夾：";
 
 "app.shortcut.openSelectedItem" = "開啟所選項目";
-"app.shortcut.quickLook" = "快速查看";
 "app.shortcut.switchPanes" = "切換窗格";
 "app.shortcut.toggleDualPane" = "切換雙窗格";
 "app.shortcut.toggleHiddenFiles" = "切換隱藏檔顯示";
@@ -251,6 +246,13 @@
 "app.view.showWindowSubtitle" = "顯示完整路徑";
 "app.view.systemTimeFormat" = "系統格式";
 "app.view.unifiedToolbarStyle" = "融合工具列樣式";
+
+"archive.cannotOpenEncryptedWrongPassword" = "無法開啟加密的壓縮檔「{0}」。密碼錯誤？";
+"archive.cannotOpenFileAsArchive" = "無法開啟壓縮檔「{0}」";
+"archive.cannotUpdateFile" = "無法更新檔案「{0}」。";
+
+"benchmark.memoryUsage" = "記憶體使用：";
+"benchmark.passes" = "輪數：";
 
 "checksum.calculating" = "正在計算雜湊值...";
 "checksum.crcData" = "資料的 CRC 雜湊值：";
@@ -263,13 +265,29 @@
 "compress.cpuThreads" = "CPU 執行緒：";
 "compress.createSFX" = "建立 Windows 自解壓縮檔 (SFX)";
 
+"delete.deleting" = "正在刪除…";
+
 "edit.deselectAll" = "取消全選";
+
+"extract.extractTo" = "解壓縮至：";
+"extract.overwriteMode" = "覆寫模式：";
+"extract.pathMode" = "路徑模式：";
 
 "menu.calculateChecksum" = "計算雜湊值";
 
+"password.enterPasswordPrompt" = "輸入密碼：";
+"password.reenterPassword" = "重新輸入密碼：";
+
+"progress.opening" = "正在開啟…";
+"progress.scanning" = "正在掃描…";
+
 "settings.current" = "目前資料夾";
+"settings.languageLabel" = "介面語言：";
+"settings.specified" = "指定位置：";
 
 "shell.openArchive" = "開啟壓縮檔…";
+
+"time.timestampPrecision" = "時間戳記精確度：";
 
 "view.showHiddenFiles" = "顯示隱藏檔";
 "view.upOneLevel" = "前往上一層";

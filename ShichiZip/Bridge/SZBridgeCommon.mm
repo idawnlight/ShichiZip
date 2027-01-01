@@ -4,6 +4,7 @@
 #define INITGUID
 
 #include "SZBridgeCommon.h"
+#include "CPP/Windows/ErrorMsg.h"
 #include <os/lock.h>
 
 __attribute__((constructor)) static void SZRegisterWorkDirPreferences(void) {
@@ -13,6 +14,28 @@ __attribute__((constructor)) static void SZRegisterWorkDirPreferences(void) {
 NSString* const SZArchiveErrorDomain = @"SZArchiveErrorDomain";
 NSString* const SZArchiveMutationCommittedErrorKey = @"SZArchiveMutationCommitted";
 NSString* const SZArchiveMutationReopenFailedErrorKey = @"SZArchiveMutationReopenFailed";
+
+int SZPosixErrorCodeFromSystemError(UInt32 errorCode) {
+    if (errorCode == 0) {
+        return 0;
+    }
+    if ((errorCode & 0x80000000u) == 0) {
+        return (int)errorCode;
+    }
+    // Only HRESULTs tagged with 7-Zip's system-error facility wrap errno.
+    if ((errorCode & 0xFFFF0000u) == (((UInt32)MY_FACILITY_WRes << 16) | 0x80000000u)) {
+        return (int)(errorCode & 0xFFFFu);
+    }
+    return 0;
+}
+
+NSString* SZFormatSystemErrorMessage(UInt32 errorCode) {
+    if (const int posixCode = SZPosixErrorCodeFromSystemError(errorCode); posixCode > 0) {
+        NSError* posixError = [NSError errorWithDomain:NSPOSIXErrorDomain code:posixCode userInfo:nil];
+        return posixError.localizedFailureReason ?: posixError.localizedDescription;
+    }
+    return ToNS(NWindows::NError::MyFormatMessage(errorCode));
+}
 
 // ============================================================
 // Shared preferences and localization
@@ -77,34 +100,31 @@ static NSBundle* SZPreferredLocalizationBundle(NSBundle* baseBundle) {
     return bundle;
 }
 
-NSString* SZLocalizedString(NSString* key) {
-    NSBundle* baseBundle = SZLocalizationBundle();
-    NSBundle* bundle = SZPreferredLocalizationBundle(baseBundle);
+static NSString* _Nullable SZLocalizedStringInBundle(NSBundle* bundle, NSString* key) {
     NSString* appValue = [bundle localizedStringForKey:key value:nil table:@"App"];
     if (![appValue isEqualToString:key])
         return appValue;
     NSString* upstreamValue = [bundle localizedStringForKey:key value:nil table:@"Upstream"];
-    if (![upstreamValue isEqualToString:key])
-        return upstreamValue;
+    return [upstreamValue isEqualToString:key] ? nil : SZDecodedUpstreamTemplate(upstreamValue);
+}
+
+NSString* _Nullable SZLocalizedStringIfPresent(NSString* key, BOOL allowFallback) {
+    NSBundle* baseBundle = SZLocalizationBundle();
+    NSBundle* bundle = SZPreferredLocalizationBundle(baseBundle);
+    NSString* value = SZLocalizedStringInBundle(bundle, key);
+    if (value || !allowFallback)
+        return value;
     if (bundle != baseBundle) {
-        appValue = [baseBundle localizedStringForKey:key value:nil table:@"App"];
-        if (![appValue isEqualToString:key])
-            return appValue;
-        upstreamValue = [baseBundle localizedStringForKey:key value:nil table:@"Upstream"];
-        if (![upstreamValue isEqualToString:key])
-            return upstreamValue;
+        value = SZLocalizedStringInBundle(baseBundle, key);
     }
-
-    if (baseBundle != [NSBundle mainBundle]) {
-        appValue = [[NSBundle mainBundle] localizedStringForKey:key value:nil table:@"App"];
-        if (![appValue isEqualToString:key])
-            return appValue;
-        upstreamValue = [[NSBundle mainBundle] localizedStringForKey:key value:nil table:@"Upstream"];
-        if (![upstreamValue isEqualToString:key])
-            return upstreamValue;
+    if (!value && baseBundle != [NSBundle mainBundle]) {
+        value = SZLocalizedStringInBundle([NSBundle mainBundle], key);
     }
+    return value;
+}
 
-    return key;
+NSString* SZLocalizedString(NSString* key) {
+    return SZLocalizedStringIfPresent(key, YES) ?: key;
 }
 
 // ============================================================

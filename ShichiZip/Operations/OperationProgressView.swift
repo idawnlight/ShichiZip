@@ -209,8 +209,8 @@ struct OperationProgressView: View {
             Image(systemName: issueSymbol(issue.stage))
                 .frame(width: 16)
                 .foregroundStyle(.orange)
-                .help(model.issueStageText(issue.stage))
-                .accessibilityLabel(model.issueStageText(issue.stage))
+                .help(OperationProgressModel.issueStageText(issue.stage))
+                .accessibilityLabel(OperationProgressModel.issueStageText(issue.stage))
 
             VStack(alignment: .leading, spacing: 2) {
                 if !issue.path.isEmpty {
@@ -221,7 +221,7 @@ struct OperationProgressView: View {
                         .help(issue.path)
                         .textSelection(.enabled)
                 }
-                Text(model.issueMessage(issue))
+                Text(OperationProgressModel.issueMessage(issue))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
@@ -251,6 +251,12 @@ struct OperationProgressView: View {
             "doc.text.magnifyingglass"
         case .update:
             "arrow.triangle.2.circlepath"
+        case .extract:
+            "arrow.up.doc"
+        case .test:
+            "exclamationmark.shield"
+        case .delete:
+            "trash"
         @unknown default:
             "exclamationmark.circle"
         }

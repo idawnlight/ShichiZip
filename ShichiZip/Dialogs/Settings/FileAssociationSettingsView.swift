@@ -159,17 +159,14 @@ struct FileAssociationSettingsView: View {
                         ProgressView()
                             .controlSize(.small)
                     } else {
-                        Button(
-                            state.isCurrentDefault
-                                ? SZL10n.string("app.settings.currentDefault")
-                                : SZL10n.string("app.settings.makeDefault"),
-                        ) {
+                        let title = SZL10n.string(state.isCurrentDefault ? "app.settings.currentDefault" : "app.settings.makeDefault")
+                        Button(title) {
                             model.setDefaultApplication(for: association)
                         }
                         .disabled(state.isCurrentDefault)
                         .frame(maxWidth: .infinity)
                         .accessibilityLabel(
-                            "\(state.isCurrentDefault ? SZL10n.string("app.settings.currentDefault") : SZL10n.string("app.settings.makeDefault")): \(association.displayTitle)",
+                            SZL10n.labelValue(label: SZL10n.colonLabel(text: title), value: association.displayTitle),
                         )
                         .accessibilityIdentifier(
                             "settings.makeDefault.\(association.primaryTypeIdentifier)",

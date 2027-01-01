@@ -232,7 +232,7 @@ final class OperationProgressModel {
         return Self.durationString(Double(remainingBytes) / speedBytesPerSecond)
     }
 
-    func issueStageText(_ stage: SZArchiveUpdateIssueStage) -> String {
+    static func issueStageText(_ stage: SZArchiveUpdateIssueStage) -> String {
         switch stage {
         case .scan:
             SZL10n.string("progress.scanning")
@@ -242,12 +242,18 @@ final class OperationProgressModel {
             SZL10n.string("progress.analyzing")
         case .update:
             SZL10n.string("progress.updating")
+        case .extract:
+            SZL10n.string("progress.extracting")
+        case .test:
+            SZL10n.string("progress.testing")
+        case .delete:
+            SZL10n.string("delete.deleting")
         @unknown default:
             SZL10n.string("progress.errors")
         }
     }
 
-    func issueMessage(_ issue: SZArchiveUpdateIssue) -> String {
+    static func issueMessage(_ issue: SZArchiveUpdateIssue) -> String {
         if let message = issue.message, !message.isEmpty {
             return message
         }

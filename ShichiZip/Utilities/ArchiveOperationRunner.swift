@@ -7,6 +7,28 @@ extension SZOperationSession: @unchecked Sendable {}
 /// SZArchive access is coordinated by callers before being handed to background archive workers.
 extension SZArchive: @unchecked Sendable {}
 
+// MARK: - Archive operation failures
+
+func szIsUserCancellation(_ error: Error) -> Bool {
+    error is CancellationError
+        || (error as? CocoaError)?.code == .userCancelled
+        || (error as? SZArchiveError)?.code == .userCancelled
+}
+
+func szIsUnsupportedArchive(_ error: Error) -> Bool {
+    (error as? SZArchiveError)?.code == .unsupportedArchive
+}
+
+func szArchiveMutationWasCommitted(_ error: Error) -> Bool {
+    (error as? SZArchiveError)?.userInfo[SZArchiveMutationCommittedErrorKey] as? Bool == true
+}
+
+func szArchiveMutationRequiresReopen(_ error: Error) -> Bool {
+    (error as? SZArchiveError)?.userInfo[SZArchiveMutationReopenFailedErrorKey] as? Bool == true
+}
+
+// MARK: - Archive operation presentation
+
 protocol ArchiveOperationPresentationResult {
     var archiveUpdateOutcomeForPresentation: SZArchiveUpdateOutcome? { get }
 }

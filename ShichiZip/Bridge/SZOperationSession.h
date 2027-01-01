@@ -134,6 +134,7 @@ typedef SZOperationSession* _Nonnull (^SZOperationSessionFactory)(void);
 - (void)reportFilesCompleted:(uint64_t)count;
 - (void)reportFilesTotal:(uint64_t)count;
 - (void)reportUpdateIssue:(SZArchiveUpdateIssue*)issue;
+- (void)clearIssues;
 - (BOOL)shouldCancel;
 - (void)requestCancel;
 - (void)clearCancellationRequest;

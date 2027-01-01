@@ -26,9 +26,26 @@
 #include "CPP/7zip/UI/Common/Property.h"
 #include "CPP/Common/MyString.h"
 #include "CPP/Common/Wildcard.h"
-#include "CPP/Windows/ErrorMsg.h"
 
 extern bool g_CaseSensitive;
+
+NSString* const SZArchiveErrorIssuesKey = @"SZArchiveErrorIssues";
+NSString* const SZArchiveErrorTotalIssueCountKey = @"SZArchiveErrorTotalIssueCount";
+NSString* const SZArchiveErrorIssuesTruncatedKey = @"SZArchiveErrorIssuesTruncated";
+
+NSError* SZEnrichErrorWithDiagnostics(NSError* error,
+    const SZUpdateDiagnostics* diagnostics, NSString* archivePath) {
+    NSMutableDictionary* userInfo = [error.userInfo mutableCopy];
+    if (archivePath.length > 0 && !userInfo[NSFilePathErrorKey]) {
+        userInfo[NSFilePathErrorKey] = archivePath;
+    }
+    if (diagnostics && diagnostics->HasIssues()) {
+        userInfo[SZArchiveErrorIssuesKey] = diagnostics->MakeIssues();
+        userInfo[SZArchiveErrorTotalIssueCountKey] = @(diagnostics->TotalIssueCount());
+        userInfo[SZArchiveErrorIssuesTruncatedKey] = @(diagnostics->IsTruncated());
+    }
+    return [NSError errorWithDomain:error.domain code:error.code userInfo:userInfo];
+}
 
 static NSData* SZQuarantineDataForArchivePath(NSString* archivePath) {
     if (!archivePath || archivePath.length == 0) {
@@ -728,34 +745,31 @@ static CExtractNtOptions SZExtractNtOptionsForSettings(SZExtractionSettings* set
 
 static BOOL CheckExtractResult(SZFolderExtractCallback* fae, HRESULT r,
     NSError** error) {
+    if (r == S_OK && fae->NumErrors == 0)
+        return YES;
+    if (!error)
+        return NO;
     if (r == E_ABORT) {
-        if (error)
-            *error = SZMakeError(SZArchiveErrorCodeUserCancelled,
-                SZLocalizedString(@"app.archive.error.cancelled"));
+        *error = SZMakeError(SZArchiveErrorCodeUserCancelled,
+            SZLocalizedString(@"app.archive.error.cancelled"));
         return NO;
     }
+
+    SZArchiveErrorCode code;
+    NSString* title;
     if (fae->PasswordWasWrong) {
-        if (error)
-            *error = SZMakeDetailedError(SZArchiveErrorCodeWrongPassword, SZLocalizedString(@"error.wrongPasswordGeneric"),
-                fae->LastErrorMessage.IsEmpty() ? nil : ToNS(fae->LastErrorMessage));
-        return NO;
+        code = SZArchiveErrorCodeWrongPassword;
+        title = SZLocalizedString(@"error.wrongPasswordGeneric");
+    } else {
+        code = r == S_OK ? SZArchiveErrorCodePartialFailure : SZArchiveErrorCodeExtractionFailed;
+        title = fae->TestMode ? SZLocalizedString(@"app.archive.error.testFailed")
+                              : SZLocalizedString(@"app.archive.error.extractionFailed");
     }
-    if (r == S_OK && fae->NumErrors > 0) {
-        NSString* title = [NSString stringWithFormat:@"%@ %u",
-            SZLocalizedString(@"progress.errors"), fae->NumErrors];
-        NSString* failureReason = fae->LastErrorMessage.IsEmpty() ? nil : ToNS(fae->LastErrorMessage);
-        if (error)
-            *error = SZMakeDetailedError(SZArchiveErrorCodePartialFailure, title,
-                failureReason);
-        return NO;
-    }
-    if (r != S_OK) {
-        if (error)
-            *error = SZMakeError(SZArchiveErrorCodeExtractionFailed,
-                SZLocalizedString(@"app.archive.error.extractionFailed"));
-        return NO;
-    }
-    return YES;
+    NSError* failure = SZMakeDetailedError(code, title,
+        fae->LastErrorMessage.IsEmpty() ? nil : ToNS(fae->LastErrorMessage));
+    *error = SZEnrichErrorWithDiagnostics(failure, &fae->Diagnostics,
+        fae->ArchivePath.IsEmpty() ? nil : ToNS(fae->ArchivePath));
+    return NO;
 }
 
 static BOOL EnsureExtractionDirectoryExists(NSString* dest, NSError** error) {
@@ -765,7 +779,7 @@ static BOOL EnsureExtractionDirectoryExists(NSString* dest, NSError** error) {
 
     if (error) {
         const DWORD lastError = GetLastError_noZero_HRESULT();
-        NSString* failureReason = ToNS(NWindows::NError::MyFormatMessage(lastError));
+        NSString* failureReason = SZFormatSystemErrorMessage(lastError);
         *error = SZMakeDetailedError(SZArchiveErrorCodeExtractionFailed,
             SZLocalizedString(@"create.errorFolder"),
             failureReason);
@@ -1099,19 +1113,18 @@ static HRESULT SZExtractAndFinalize(IInArchive* archive,
     public:
         __weak SZOperationSession* session;
         NSMutableDictionary* results;
-        UString failureDescription;
-        UString failureReason;
-        HRESULT failureResult;
+        FString failurePath;
+        DWORD failureErrorCode = 0;
+        bool failed = false;
         UInt64 totalSize;
 
         HashCB(SZOperationSession* resolvedSession)
             : session(resolvedSession)
             , results([NSMutableDictionary dictionary])
-            , failureResult(S_OK)
             , totalSize(0) {
         }
 
-        bool HasFailure() const { return failureResult != S_OK; }
+        bool HasFailure() const { return failed; }
 
         HRESULT StartScanning() override {
             if (session) {
@@ -1158,7 +1171,7 @@ static HRESULT SZExtractAndFinalize(IInArchive* archive,
             return CheckBreak();
         }
         HRESULT OpenFileError(const FString& path, DWORD errorCode) override {
-            RecordFailure(SZLocalizedString(@"app.archive.error.hashOpenFailed"), path, errorCode);
+            RecordFailure(path, errorCode);
             return S_FALSE;
         }
         HRESULT SetOperationResult(UInt64, const CHashBundle& hb, bool) override {
@@ -1178,7 +1191,7 @@ static HRESULT SZExtractAndFinalize(IInArchive* archive,
             return CheckBreak();
         }
         HRESULT ScanError(const FString& path, DWORD errorCode) override {
-            RecordFailure(SZLocalizedString(@"app.archive.error.hashScanFailed"), path, errorCode);
+            RecordFailure(path, errorCode);
             return S_FALSE;
         }
         HRESULT ScanProgress(const CDirItemsStat&, const FString& path,
@@ -1190,21 +1203,13 @@ static HRESULT SZExtractAndFinalize(IInArchive* archive,
         }
 
     private:
-        void RecordFailure(NSString* description, const FString& path,
-            DWORD errorCode) {
+        void RecordFailure(const FString& path, DWORD errorCode) {
             if (HasFailure()) {
                 return;
             }
-
-            failureDescription = ToU(description ?: @"");
-            failureReason = fs2us(path);
-
-            const UString systemMessage = NWindows::NError::MyFormatMessage(errorCode);
-            if (!failureReason.IsEmpty() && !systemMessage.IsEmpty()) {
-                failureReason += L"\n\n";
-            }
-            failureReason += systemMessage;
-            failureResult = (errorCode == 0) ? E_FAIL : HRESULT_FROM_WIN32(errorCode);
+            failed = true;
+            failurePath = path;
+            failureErrorCode = errorCode;
         }
     };
 
@@ -1214,11 +1219,16 @@ static HRESULT SZExtractAndFinalize(IInArchive* archive,
 
     if (cb.HasFailure()) {
         if (error) {
-            NSString* description = cb.failureDescription.IsEmpty()
-                ? SZLocalizedString(@"app.archive.error.hashFailed")
-                : ToNS(cb.failureDescription);
-            NSString* reason = cb.failureReason.IsEmpty() ? nil : ToNS(cb.failureReason);
-            *error = SZMakeDetailedError(cb.failureResult, description, reason);
+            NSString* failedPath = cb.failurePath.IsEmpty() ? nil : ToNS(fs2us(cb.failurePath));
+            if (const int posixCode = SZPosixErrorCodeFromSystemError(cb.failureErrorCode); posixCode > 0) {
+                *error = [NSError errorWithDomain:NSPOSIXErrorDomain
+                                             code:posixCode
+                                         userInfo:failedPath ? @{ NSFilePathErrorKey : failedPath } : nil];
+            } else {
+                NSError* failure = SZMakeDetailedError((HRESULT)cb.failureErrorCode,
+                    SZLocalizedString(@"app.archive.error.hashFailed"), SZFormatSystemErrorMessage(cb.failureErrorCode));
+                *error = SZEnrichErrorWithDiagnostics(failure, nullptr, failedPath);
+            }
         }
         return nil;
     }

@@ -153,6 +153,7 @@ public:
     UString ArchivePath;
     UString CurrentFilePath;
     UString LastErrorMessage;
+    SZUpdateDiagnostics Diagnostics;
 
     SZFolderExtractCallback()
         : PasswordIsDefined(false)
@@ -188,6 +189,12 @@ public:
     STDMETHOD(CryptoGetTextPassword)(BSTR* pw) override;
     STDMETHOD(RequestMemoryUse)(UInt32 flags, UInt32 indexType, UInt32 index, const wchar_t* path,
         UInt64 requiredSize, UInt64* allowedSize, UInt32* answerFlags) override;
+
+private:
+    SZArchiveUpdateIssueStage IssueStage() const {
+        return TestMode ? SZArchiveUpdateIssueStageTest : SZArchiveUpdateIssueStageExtract;
+    }
+    void RecordOperationError(Int32 opRes, const UString& path);
 };
 
 // ============================================================

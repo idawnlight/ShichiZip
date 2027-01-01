@@ -1,35 +1,5 @@
 import Cocoa
 
-private enum ArchiveErrorCode: Int {
-    case unsupportedArchive = -2
-    case userCancelled = -5
-}
-
-private func szIsArchiveError(_ error: Error, code: ArchiveErrorCode) -> Bool {
-    let nsError = error as NSError
-    return nsError.domain == SZArchiveErrorDomain && nsError.code == code.rawValue
-}
-
-func szIsUserCancellation(_ error: Error) -> Bool {
-    szIsArchiveError(error, code: .userCancelled)
-}
-
-func szArchiveMutationWasCommitted(_ error: Error) -> Bool {
-    let nsError = error as NSError
-    return nsError.domain == SZArchiveErrorDomain
-        && nsError.userInfo[SZArchiveMutationCommittedErrorKey] as? Bool == true
-}
-
-func szArchiveMutationRequiresReopen(_ error: Error) -> Bool {
-    let nsError = error as NSError
-    return nsError.domain == SZArchiveErrorDomain
-        && nsError.userInfo[SZArchiveMutationReopenFailedErrorKey] as? Bool == true
-}
-
-func szIsUnsupportedArchive(_ error: Error) -> Bool {
-    szIsArchiveError(error, code: .unsupportedArchive)
-}
-
 func szSheetParentWindow(_ window: NSWindow?) -> NSWindow? {
     SZDialogPresenter.sheetParentWindow(for: window)
 }

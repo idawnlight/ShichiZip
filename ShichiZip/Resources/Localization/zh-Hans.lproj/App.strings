@@ -1,19 +1,17 @@
 "app.choose" = "选择";
 "app.chooseDestination" = "选择目标文件夹：";
+"app.labelColon" = "%@：";
 "app.optional" = "可选";
 "app.reenterPassword" = "再次输入密码";
 
 "app.archive.error.addSourcesDifferentFolders" = "添加到已打开压缩包的所有项目必须来自同一个文件夹。";
 "app.archive.error.cancelled" = "已取消";
-"app.archive.error.compressionCancelled" = "压缩已取消";
 "app.archive.error.compressionFailedFormat" = "压缩失败 (0x%08X)";
 "app.archive.error.errorNumberPrefix" = "错误 #";
 "app.archive.error.extractionFailed" = "解压失败";
 "app.archive.error.failedToInitCodecs" = "无法初始化编解码器";
 "app.archive.error.failedToOpenFormat" = "无法打开压缩包 (0x%08X)";
 "app.archive.error.hashFailed" = "哈希计算失败";
-"app.archive.error.hashOpenFailed" = "无法打开文件进行哈希计算。";
-"app.archive.error.hashScanFailed" = "无法扫描文件进行哈希计算。";
 "app.archive.error.invalidItemName" = "压缩包项目名称无效。";
 "app.archive.error.invalidItemSelection" = "压缩包项目选择无效。";
 "app.archive.error.invalidOpenType" = "压缩包打开类型无效：%@";
@@ -23,9 +21,9 @@
 "app.archive.error.missingNestedArchive" = "更新后的嵌套压缩包文件缺失。";
 "app.archive.error.missingWindowsSFX" = "应用程序包中缺少 Windows 自解压模块。";
 "app.archive.error.operationCancelled" = "操作已取消";
-"app.archive.error.operationFailedFormat" = "操作失败 (0x%08X)";
 "app.archive.error.sfxCannotSplitVolumes" = "Windows 自解压压缩包不能拆分为分卷。";
 "app.archive.error.sfxUnsupportedMethod" = "所选压缩方法不支持 Windows 自解压压缩包。";
+"app.archive.error.testFailed" = "压缩包测试失败";
 "app.archive.error.zipPasswordRequiresEncryption" = "已提供密码，但未选择 zip 加密方法。请先明确选择 AES-256（推荐）或 ZipCrypto，再创建压缩包。";
 "app.archive.password.enterForArchive" = "请输入「%@」的密码。";
 "app.archive.password.enterForEntry" = "请输入「%1$@」中「%2$@」的密码。";
@@ -206,9 +204,7 @@
 "app.settings.launchOpen.cancelWindow" = "取消等待时间：";
 "app.settings.launchOpen.cancelWindow.secondsSuffix" = "秒";
 "app.settings.launchOpen.extractImmediately" = "立即解压（自动解压）";
-"app.settings.launchOpen.modifier.none" = "无";
 "app.settings.launchOpen.modifierToInvert" = "改为浏览的修饰键：";
-"app.settings.launchOpen.revealAfterExtract" = "完成后在 Finder 中显示解压项目";
 "app.settings.launchOpen.showContents" = "显示内容";
 "app.settings.limitTo" = "限制为";
 "app.settings.makeDefault" = "设为默认";
@@ -244,7 +240,6 @@
 "app.settings.workingFolderTitle" = "临时压缩包的工作文件夹：";
 
 "app.shortcut.openSelectedItem" = "打开选中项";
-"app.shortcut.quickLook" = "快速查看";
 "app.shortcut.switchPanes" = "切换窗格";
 "app.shortcut.toggleDualPane" = "切换双栏";
 "app.shortcut.toggleHiddenFiles" = "切换隐藏文件显示";
@@ -253,7 +248,7 @@
 "app.view.systemTimeFormat" = "系统格式";
 "app.view.unifiedToolbarStyle" = "统一样式";
 
-"archive.cannotStartEditor" = "无法启动外部编辑器。";
+"archive.cannotUpdateFile" = "无法更新文件「{0}」。";
 
 "benchmark.passes" = "轮数：";
 
@@ -263,9 +258,18 @@
 "compress.browse" = "浏览…";
 "compress.createSFX" = "创建 Windows 自解压程序";
 
+"delete.deleting" = "正在删除…";
+
 "extract.eliminateDuplication" = "排除重复的根目录";
+"extract.overwriteMode" = "覆盖模式：";
+"extract.pathMode" = "路径模式：";
 
 "menu.openOutside" = "在外部打开";
+
+"progress.opening" = "正在打开…";
+"progress.scanning" = "正在扫描…";
+
+"settings.specified" = "指定位置：";
 
 "shell.openArchive" = "打开压缩包…";
 

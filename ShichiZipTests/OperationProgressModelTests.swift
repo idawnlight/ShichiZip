@@ -9,6 +9,105 @@ import XCTest
 
 @MainActor
 final class OperationProgressModelTests: XCTestCase {
+    private final class RecordingSession: SZOperationSession, @unchecked Sendable {
+        private(set) var issuesAtFileCompletion: [UInt64] = []
+
+        override func reportFilesCompleted(_ count: UInt64) {
+            super.reportFilesCompleted(count)
+            issuesAtFileCompletion.append(totalIssueCount)
+        }
+    }
+
+    func testCorruptedArchiveStreamsMemberErrorsWhileExtractingAndTesting() throws {
+        let root = try makeTemporaryDirectory(named: "live-errors")
+        let archiveURL = root.appending(path: "corrupt.zip")
+        let names = ["alpha.txt", "beta.txt"]
+        let sources = try names.map { name in
+            let file = root.appending(path: name)
+            try Data(name.utf8).write(to: file)
+            return file.path
+        }
+        let settings = SZCompressionSettings()
+        settings.format = .formatZip
+        settings.method = .copy
+        settings.methodName = "Copy"
+        settings.pathMode = .relativePaths
+        try SZArchive.create(atPath: archiveURL.path, fromPaths: sources, settings: settings, session: nil)
+        var data = try Data(contentsOf: archiveURL)
+        for member in try zipFixtureRecords(in: data) {
+            data[member.packedDataRange.lowerBound] ^= 1
+        }
+        try data.write(to: archiveURL)
+
+        let archive = SZArchive()
+        try archive.open(atPath: archiveURL.path, session: nil)
+        defer { archive.close() }
+        for stage: SZArchiveUpdateIssueStage in [.extract, .test] {
+            let session = RecordingSession()
+            do {
+                if stage == .extract {
+                    try archive.extract(toPath: root.appending(path: "output").path,
+                                        settings: SZExtractionSettings(), session: session)
+                } else {
+                    try archive.test(with: session)
+                }
+                XCTFail("Corruption should fail the operation")
+            } catch {
+                let error = error as NSError
+                XCTAssertEqual(error.domain, SZArchiveErrorDomain)
+                XCTAssertEqual(error.code, SZArchiveError.Code.partialFailure.rawValue)
+                XCTAssertEqual(error.userInfo[NSFilePathErrorKey] as? String, archiveURL.path)
+                XCTAssertEqual(session.issuesAtFileCompletion, [1, 2])
+                let snapshot = session.snapshot()
+                XCTAssertEqual(snapshot.totalIssueCount, 2)
+                XCTAssertEqual(snapshot.issues.map(\.path), names)
+                XCTAssertEqual(snapshot.issues.map(\.stage), [stage, stage])
+                let issues = try XCTUnwrap(error.userInfo[SZArchiveErrorIssuesKey] as? [SZArchiveUpdateIssue])
+                XCTAssertEqual(error.userInfo[SZArchiveErrorTotalIssueCountKey] as? UInt64, snapshot.totalIssueCount)
+                XCTAssertEqual(error.userInfo[SZArchiveErrorIssuesTruncatedKey] as? Bool, false)
+                XCTAssertEqual(issues.map(\.stage), snapshot.issues.map(\.stage))
+                XCTAssertEqual(issues.map(\.path), snapshot.issues.map(\.path))
+                XCTAssertEqual(issues.map(\.errorCode), snapshot.issues.map(\.errorCode))
+                for issue in issues {
+                    let reason = try XCTUnwrap(issue.message)
+                    XCTAssertFalse(reason.contains(issue.path))
+                    XCTAssertNotEqual(issue.errorCode, 0)
+                }
+            }
+        }
+    }
+
+    func testFailedArchiveWritesCarryTheArchivePathAndLiveScanIssue() throws {
+        let url = try makeArchive(named: "strict-write")
+        let missing = url.deletingLastPathComponent().appending(path: "missing.txt")
+        let archive = SZArchive()
+        try archive.open(atPath: url.path, session: nil)
+        defer { archive.close() }
+        for inPlace in [true, false] {
+            let session = SZOperationSession()
+            do {
+                if inPlace {
+                    try archive.addPaths([missing.path], toArchiveSubdir: "", moveMode: false, session: session)
+                } else {
+                    try SZArchive.create(atPath: url.path, fromPaths: [missing.path],
+                                         settings: SZCompressionSettings(), session: session)
+                }
+                XCTFail("Updating an existing archive must fail for a missing input")
+            } catch {
+                let error = error as NSError
+                XCTAssertEqual(error.domain, SZArchiveErrorDomain)
+                XCTAssertEqual(error.userInfo[NSFilePathErrorKey] as? String, url.path)
+                let issues = try XCTUnwrap(error.userInfo[SZArchiveErrorIssuesKey] as? [SZArchiveUpdateIssue])
+                XCTAssertEqual(issues.map(\.stage), [.scan])
+                XCTAssertEqual(issues.map(\.path), session.snapshot().issues.map(\.path))
+                let systemError = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT))
+                XCTAssertEqual(issues.first?.message, systemError.localizedFailureReason ?? systemError.localizedDescription)
+                XCTAssertEqual(error.userInfo[SZArchiveErrorTotalIssueCountKey] as? UInt64, 1)
+                XCTAssertEqual(error.userInfo[SZArchiveErrorIssuesTruncatedKey] as? Bool, false)
+            }
+        }
+    }
+
     func testDisplayTitleUsesOneLineAndOnlyTransientPhaseOverridesOperation() {
         let session = SZOperationSession()
         let model = OperationProgressModel(

@@ -45,11 +45,16 @@ final class SettingsWindowUITests: ShichiZipUITestCase {
         XCTAssertEqual(window.frame.width, initialWindowFrame.width, accuracy: 1)
         XCTAssertEqual(window.frame.height, initialWindowFrame.height, accuracy: 1)
         XCTAssertTrue(fileTypesNavigation.isHittable)
+        let unrelatedType = window.staticTexts["7Z Archive"]
+        XCTAssertTrue(unrelatedType.waitForExistence(timeout: 5))
         searchField.click()
-        searchField.typeText("rpm")
+        // A phonetic input method can leave synthesized letters in composition.
+        app.pasteText("rpm")
+        XCTAssertEqual(searchField.value as? String, "rpm")
 
-        XCTAssertTrue(app.staticTexts["Linux RPM Archive"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts[".rpm"].waitForExistence(timeout: 10))
+        XCTAssertTrue(window.staticTexts["Linux RPM Archive"].waitForExistence(timeout: 10))
+        XCTAssertTrue(window.staticTexts[".rpm"].waitForExistence(timeout: 10))
+        XCTAssertFalse(unrelatedType.exists)
 
         settingsNavigation("extensions").click()
         XCTAssertTrue(

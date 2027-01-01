@@ -32,6 +32,7 @@ enum SZL10n {
     /// in FileManagerArchiveItemWorkflowService, or bridge callbacks).
     private static let bundleStorage = OSAllocatedUnfairLock(initialState: makeBundle())
     private static let fullWidthLabelColons: Set<Character> = ["：", "︓", "﹕"]
+    private static let labelColons = fullWidthLabelColons.union([":"])
 
     static var bundle: Bundle {
         bundleStorage.withLock { $0 }
@@ -51,11 +52,16 @@ enum SZL10n {
     /// first, then `.main` is consulted as a fallback so that keys
     /// only present in `en.lproj` (e.g. app-specific strings) still
     /// resolve.
-    static func string(_ key: String) -> String {
+    static func string(_ key: String, fallback: Bool = true) -> String {
+        resolvedString(key, fallback: fallback) ?? key
+    }
+
+    static func resolvedString(_ key: String, fallback: Bool = true) -> String? {
         let b = bundle
         if let found = lookup(key, in: b) {
             return found
         }
+        guard fallback else { return nil }
         if b !== baseBundle, let found = lookup(key, in: baseBundle) {
             return found
         }
@@ -63,12 +69,50 @@ enum SZL10n {
         if b !== Bundle.main, let found = lookup(key, in: .main) {
             return found
         }
-        return key
+        return nil
     }
 
     /// Look up a localized string with format arguments.
     static func string(_ key: String, _ args: any CVarArg...) -> String {
         String(format: string(key), arguments: args)
+    }
+
+    static func upstream(_ key: String, _ firstArgument: some CustomStringConvertible) -> String {
+        string(key).replacing("{0}", with: String(describing: firstArgument))
+    }
+
+    static func strippingTrailingColon(_ text: String) -> String {
+        guard resolvedString("app.labelColon", fallback: false) != nil else { return text }
+        return strippingTrailing(labelColons, from: text)
+    }
+
+    static func strippingTrailingEllipsis(_ text: String) -> String {
+        strippingTrailing(["…", "."], from: text)
+    }
+
+    private static func strippingTrailing(_ punctuation: Set<Character>, from text: String) -> String {
+        var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let last = result.last, punctuation.contains(last) || last.isWhitespace {
+            result.removeLast()
+        }
+        return result
+    }
+
+    static func colonLabel(_ key: String) -> String {
+        colonLabel(text: string(key))
+    }
+
+    static func colonLabel(text: String) -> String {
+        let label = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let last = label.last,
+              !labelColons.contains(last),
+              last != "…",
+              last != ".",
+              let format = resolvedString("app.labelColon", fallback: false)
+        else {
+            return label
+        }
+        return String(format: format, label)
     }
 
     /// Joins an upstream label and its value without adding excess space after
@@ -101,9 +145,17 @@ enum SZL10n {
         }
         let upstreamValue = b.localizedString(forKey: key, value: nil, table: "Upstream")
         if upstreamValue != key {
-            return upstreamValue
+            return decodedUpstreamTemplate(upstreamValue)
         }
         return nil
+    }
+
+    /// Decode only the generated table, before inserting arguments. Matches SZDecodedUpstreamTemplate.
+    static func decodedUpstreamTemplate(_ text: String) -> String {
+        guard text.contains("\\") else { return text }
+        return text.replacing(#"\r\n"#, with: "\r\n")
+            .replacing(#"\n"#, with: "\n")
+            .replacing(#"\t"#, with: "\t")
     }
 
     // MARK: - Available languages

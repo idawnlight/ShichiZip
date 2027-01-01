@@ -329,6 +329,16 @@ static SZOperationSessionFactory SZDefaultSessionFactory;
     [self scheduleSnapshotDelivery];
 }
 
+- (void)clearIssues {
+    {
+        SZ_SCOPED_LOCK(_stateLock);
+        [_issues removeAllObjects];
+        _totalIssueCount = 0;
+        _issuesTruncated = NO;
+    }
+    [self scheduleSnapshotDelivery];
+}
+
 - (BOOL)shouldCancel {
     return self.cancellationRequested;
 }

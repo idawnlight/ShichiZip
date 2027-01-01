@@ -1,19 +1,17 @@
 "app.choose" = "Choose";
 "app.chooseDestination" = "Choose destination folder:";
+"app.labelColon" = "%@:";
 "app.optional" = "Optional";
 "app.reenterPassword" = "Retype password";
 
 "app.archive.error.addSourcesDifferentFolders" = "All items added to an open archive must come from the same folder.";
 "app.archive.error.cancelled" = "Cancelled";
-"app.archive.error.compressionCancelled" = "Compression was cancelled";
 "app.archive.error.compressionFailedFormat" = "Compression failed (0x%08X)";
 "app.archive.error.errorNumberPrefix" = "Error #";
 "app.archive.error.extractionFailed" = "Extraction failed";
 "app.archive.error.failedToInitCodecs" = "Failed to init codecs";
 "app.archive.error.failedToOpenFormat" = "Failed to open archive (0x%08X)";
 "app.archive.error.hashFailed" = "Hash calculation failed";
-"app.archive.error.hashOpenFailed" = "Unable to open file for hashing.";
-"app.archive.error.hashScanFailed" = "Unable to scan file for hashing.";
 "app.archive.error.invalidItemName" = "Invalid archive item name.";
 "app.archive.error.invalidItemSelection" = "Invalid archive item selection.";
 "app.archive.error.invalidOpenType" = "Invalid archive open type: %@";
@@ -23,9 +21,9 @@
 "app.archive.error.missingNestedArchive" = "The updated nested archive file is missing.";
 "app.archive.error.missingWindowsSFX" = "The Windows SFX module is missing from the application bundle.";
 "app.archive.error.operationCancelled" = "Operation was cancelled";
-"app.archive.error.operationFailedFormat" = "Operation failed (0x%08X)";
 "app.archive.error.sfxCannotSplitVolumes" = "Windows SFX archives cannot be split into volumes.";
 "app.archive.error.sfxUnsupportedMethod" = "The selected compression method does not support Windows SFX archives.";
+"app.archive.error.testFailed" = "Archive test failed";
 "app.archive.error.zipPasswordRequiresEncryption" = "A password was supplied but no zip encryption method was selected. Choose AES-256 (recommended) or ZipCrypto explicitly before creating the archive.";
 "app.archive.password.enterForArchive" = "Enter password for \"%@\".";
 "app.archive.password.enterForEntry" = "Enter the password for \"%2$@\" in \"%1$@\".";
@@ -206,9 +204,7 @@
 "app.settings.launchOpen.cancelWindow" = "Cancel window:";
 "app.settings.launchOpen.cancelWindow.secondsSuffix" = "s";
 "app.settings.launchOpen.extractImmediately" = "Extract immediately (Auto-extract)";
-"app.settings.launchOpen.modifier.none" = "None";
 "app.settings.launchOpen.modifierToInvert" = "Modifier to browse instead:";
-"app.settings.launchOpen.revealAfterExtract" = "Reveal extracted items in Finder when done";
 "app.settings.launchOpen.showContents" = "Show contents";
 "app.settings.limitTo" = "Limit to";
 "app.settings.makeDefault" = "Make Default";
@@ -244,7 +240,6 @@
 "app.settings.workingFolderTitle" = "Working folder for temporary archive files:";
 
 "app.shortcut.openSelectedItem" = "Open selected item";
-"app.shortcut.quickLook" = "Quick Look";
 "app.shortcut.switchPanes" = "Switch panes";
 "app.shortcut.toggleDualPane" = "Toggle dual pane";
 "app.shortcut.toggleHiddenFiles" = "Toggle hidden files";
@@ -253,9 +248,18 @@
 "app.view.systemTimeFormat" = "System Format";
 "app.view.unifiedToolbarStyle" = "Unified Style";
 
+"archive.cannotOpenEncryptedWrongPassword" = "Cannot open encrypted archive \"{0}\". Wrong password?";
+"archive.cannotOpenFileAsArchive" = "Cannot open file \"{0}\" as archive";
+"archive.cannotUpdateFile" = "Cannot update file \"{0}\"";
+
 "compress.browse" = "Browse…";
 "compress.cpuThreads" = "CPU threads:";
 "compress.createSFX" = "Create Windows SFX archive";
+
+"delete.deleting" = "Deleting…";
+
+"progress.opening" = "Opening…";
+"progress.scanning" = "Scanning…";
 
 "settings.current" = "Current folder";
 

@@ -87,6 +87,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 extern NSString* const SZArchiveErrorDomain;
 
+#ifdef __cplusplus
+int SZPosixErrorCodeFromSystemError(UInt32 errorCode);
+NSString* SZFormatSystemErrorMessage(UInt32 errorCode);
+#endif
+
 static inline NSError* SZMakeError(NSInteger code, NSString* desc) {
     return [NSError errorWithDomain:SZArchiveErrorDomain
                                code:code
@@ -112,6 +117,17 @@ FOUNDATION_EXPORT NSBundle* SZLocalizationBundle(void);
 /// Look up a localized string: checks App.strings first, then Upstream.strings.
 /// Mirrors the SZL10n.string() Swift API for use in Objective-C bridge code.
 FOUNDATION_EXPORT NSString* SZLocalizedString(NSString* key);
+FOUNDATION_EXPORT NSString* _Nullable SZLocalizedStringIfPresent(NSString* key, BOOL allowFallback);
+
+// The generated Upstream table stores literal escapes. Decode the template,
+// never the supplied path. Keep this in sync with SZL10n.decodedUpstreamTemplate.
+static inline NSString* SZDecodedUpstreamTemplate(NSString* text) {
+    if (![text containsString:@"\\"])
+        return text;
+    text = [text stringByReplacingOccurrencesOfString:@"\\r\\n" withString:@"\r\n"];
+    text = [text stringByReplacingOccurrencesOfString:@"\\n" withString:@"\n"];
+    return [text stringByReplacingOccurrencesOfString:@"\\t" withString:@"\t"];
+}
 
 static inline NSString* SZLocalizedStringReplacingPlaceholder(NSString* key,
     NSString* placeholder,
@@ -135,7 +151,7 @@ static inline uint32_t SZRoundUpByteCountToGB(uint64_t byteCount) {
         return 1;
     }
 
-    const uint64_t rounded = (byteCount + (((uint64_t)1 << 30) - 1)) >> 30;
+    const uint64_t rounded = 1 + ((byteCount - 1) >> 30);
     return rounded > UINT32_MAX ? UINT32_MAX : (uint32_t)rounded;
 }
 
