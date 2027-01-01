@@ -15,10 +15,12 @@ enum AppOperationSessionFactory {
     nonisolated static func configureHandlers(
         on session: SZOperationSession,
         willPresentPrompt: (@MainActor @Sendable () -> Void)? = nil,
+        didFinishPrompt: (@MainActor @Sendable () -> Void)? = nil,
     ) {
         @Sendable func prompt<Response: Sendable>(_ body: @MainActor () -> Response) -> Response {
             MainActor.assumeIsolated {
                 willPresentPrompt?()
+                defer { didFinishPrompt?() }
                 return body()
             }
         }

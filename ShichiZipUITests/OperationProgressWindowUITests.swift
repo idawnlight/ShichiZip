@@ -56,10 +56,14 @@ final class OperationProgressWindowUITests: ShichiZipUITestCase {
         XCTAssertTrue(compressButton.exists)
         compressButton.click()
 
+        // The live phase and the final outcome share a status label identifier.
+        let close = app.buttons.matching(identifier: "operationProgress.close").firstMatch
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: close)
+        wait(for: [ready], timeout: 15)
         let status = app.staticTexts.matching(
             identifier: "operationProgress.status",
         ).firstMatch
-        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        XCTAssertTrue(status.exists)
         let statusValue = status.value as? String
         let displayedStatus = (statusValue?.isEmpty == false ? statusValue : nil)
             ?? status.label
@@ -83,12 +87,9 @@ final class OperationProgressWindowUITests: ShichiZipUITestCase {
         XCTAssertTrue(waitForFile(at: archiveURL),
                       "The readable input should still produce a committed archive")
 
-        let close = app.buttons.matching(
-            identifier: "operationProgress.close",
-        ).firstMatch
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
         close.click()
-        XCTAssertFalse(status.waitForExistence(timeout: 1))
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: status)
+        wait(for: [dismissed], timeout: 5)
 
         let archivedPaths = try listArchiveContents(archiveURL)
             .split(whereSeparator: \.isNewline)

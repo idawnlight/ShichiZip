@@ -277,8 +277,13 @@
 "password.enterPasswordPrompt" = "輸入密碼：";
 "password.reenterPassword" = "重新輸入密碼：";
 
+"progress.elapsedTime" = "已用時間：";
+"progress.errors" = "錯誤數：";
 "progress.opening" = "正在開啟…";
+"progress.processed" = "已處理：";
+"progress.remainingTime" = "剩餘時間：";
 "progress.scanning" = "正在掃描…";
+"progress.speed" = "速度：";
 
 "settings.current" = "目前資料夾";
 "settings.languageLabel" = "介面語言：";

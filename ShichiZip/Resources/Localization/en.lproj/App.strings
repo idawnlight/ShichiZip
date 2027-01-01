@@ -256,7 +256,9 @@
 
 "delete.deleting" = "Deleting…";
 
+"progress.elapsedTime" = "Elapsed:";
 "progress.opening" = "Opening…";
+"progress.remainingTime" = "Remaining:";
 "progress.scanning" = "Scanning…";
 
 "settings.current" = "Current folder";
