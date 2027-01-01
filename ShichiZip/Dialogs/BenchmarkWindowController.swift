@@ -71,6 +71,7 @@ class BenchmarkWindowController: NSWindowController, NSWindowDelegate {
             backing: .buffered,
             defer: false,
         )
+        if SZSharedUserDefaults.isTesting { window.isRestorable = false }
         window.title = SZL10n.string("benchmark.title")
         window.minSize = NSSize(width: 720, height: 500)
         window.center()

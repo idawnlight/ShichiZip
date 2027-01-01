@@ -3,4 +3,5 @@
 #import "../ShichiZip/Dialogs/SZDialogPresenter.h"
 #import "../ShichiZip/Dialogs/SZModalDialogController.h"
 #import "../ShichiZip/Dialogs/SZPasswordField.h"
+#import "../vendor/SZPreferences.h"
 #import "BridgeStringConversionTestSupport.h"

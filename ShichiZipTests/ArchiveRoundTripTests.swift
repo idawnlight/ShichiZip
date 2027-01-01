@@ -105,21 +105,14 @@ final class ArchiveRoundTripTests: XCTestCase {
                                         removableOnly: Bool,
                                         _ body: () throws -> Void) throws
     {
-        let defaults = SZSharedUserDefaults.defaults
+        let store = SZSharedUserDefaults.defaults
+        guard store.inMemory else { return XCTFail("Compression tests require in-memory preferences") }
         let keys: [SZSettingsKey] = [.workDirMode, .workDirPath, .workDirRemovableOnly]
-        let previousValues = keys.map { ($0.rawValue, defaults.object(forKey: $0.rawValue)) }
-        defaults.set(mode, forKey: SZSettingsKey.workDirMode.rawValue)
-        defaults.set(path, forKey: SZSettingsKey.workDirPath.rawValue)
-        defaults.set(removableOnly, forKey: SZSettingsKey.workDirRemovableOnly.rawValue)
-        defer {
-            for (key, value) in previousValues {
-                if let value {
-                    defaults.set(value, forKey: key)
-                } else {
-                    defaults.removeObject(forKey: key)
-                }
-            }
-        }
+        let original = keys.map { ($0.rawValue, store.object(forKey: $0.rawValue)) }
+        defer { for (key, value) in original { store.set(value, forKey: key) } }
+        store.set(mode, forKey: SZSettingsKey.workDirMode.rawValue)
+        store.set(path, forKey: SZSettingsKey.workDirPath.rawValue)
+        store.set(removableOnly, forKey: SZSettingsKey.workDirRemovableOnly.rawValue)
         try body()
     }
 

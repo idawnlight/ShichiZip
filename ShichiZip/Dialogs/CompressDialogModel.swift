@@ -44,7 +44,7 @@ extension CompressDialogController {
 
         func build(from state: CompressDialogState) throws -> CompressDialogResult {
             let effectiveCreateSFX = state.createSFX && supportsSFX(state.format, state.method)
-            if state.createSFX && !effectiveCreateSFX {
+            if state.createSFX, !effectiveCreateSFX {
                 let sfxSupportDescription: String
                 #if SHICHIZIP_ZS_VARIANT
                     sfxSupportDescription = "Windows SFX is only available for 7z archives using Copy, LZMA, LZMA2, PPMd, FLZMA2, or ZSTD, and requires the bundled 7z.sfx module."
@@ -57,7 +57,7 @@ extension CompressDialogController {
             }
 
             let trimmedSplitVolumes = state.splitVolumes.trimmingCharacters(in: .whitespacesAndNewlines)
-            if effectiveCreateSFX && !trimmedSplitVolumes.isEmpty {
+            if effectiveCreateSFX, !trimmedSplitVolumes.isEmpty {
                 throw NSError(domain: NSCocoaErrorDomain,
                               code: NSUserCancelledError,
                               userInfo: [NSLocalizedDescriptionKey: SZL10n.string("app.archive.error.sfxCannotSplitVolumes")])
@@ -369,7 +369,7 @@ extension CompressDialogController {
         }
 
         static func formatPreferences(forFormatName formatName: String,
-                                      defaults: UserDefaults = SZSharedUserDefaults.defaults) -> FormatPreferences?
+                                      defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> FormatPreferences?
         {
             guard let key = formatOptionsDefaultsKey(forFormatName: formatName),
                   let data = defaults.data(forKey: key),
@@ -391,7 +391,7 @@ extension CompressDialogController {
 
         static func recordFormatPreferences(_ preferences: FormatPreferences,
                                             forFormatName formatName: String,
-                                            defaults: UserDefaults = SZSharedUserDefaults.defaults)
+                                            defaults: PreferencesStore = SZSharedUserDefaults.defaults)
         {
             guard let key = formatOptionsDefaultsKey(forFormatName: formatName) else {
                 return
@@ -414,7 +414,7 @@ extension CompressDialogController {
 
         static func format(defaultValue: String,
                            allowedValues: [String],
-                           defaults: UserDefaults = SZSharedUserDefaults.defaults) -> String
+                           defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> String
         {
             guard let value = defaults.string(forKey: formatKey),
                   allowedValues.contains(value)
@@ -425,38 +425,38 @@ extension CompressDialogController {
         }
 
         static func updateMode(defaultValue: SZCompressionUpdateMode,
-                               defaults: UserDefaults = SZSharedUserDefaults.defaults) -> SZCompressionUpdateMode
+                               defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> SZCompressionUpdateMode
         {
             defaults.enumValue(forKey: updateModeKey, default: defaultValue)
         }
 
         static func pathMode(defaultValue: SZCompressionPathMode,
-                             defaults: UserDefaults = SZSharedUserDefaults.defaults) -> SZCompressionPathMode
+                             defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> SZCompressionPathMode
         {
             defaults.enumValue(forKey: pathModeKey, default: defaultValue)
         }
 
-        static func openSharedFiles(defaults: UserDefaults = SZSharedUserDefaults.defaults) -> Bool {
+        static func openSharedFiles(defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> Bool {
             defaults.bool(forKey: openSharedKey)
         }
 
-        static func deleteAfterCompression(defaults: UserDefaults = SZSharedUserDefaults.defaults) -> Bool {
+        static func deleteAfterCompression(defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> Bool {
             defaults.bool(forKey: deleteAfterKey)
         }
 
-        static func encryptNames(defaults: UserDefaults = SZSharedUserDefaults.defaults) -> Bool {
+        static func encryptNames(defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> Bool {
             defaults.bool(forKey: encryptNamesKey)
         }
 
-        static func showPassword(defaults: UserDefaults = SZSharedUserDefaults.defaults) -> Bool {
+        static func showPassword(defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> Bool {
             defaults.bool(forKey: showPasswordKey)
         }
 
-        static func memoryUsage(defaults: UserDefaults = SZSharedUserDefaults.defaults) -> String {
+        static func memoryUsage(defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> String {
             defaults.string(forKey: memoryUsageKey) ?? ""
         }
 
-        static func hasStoredAdvancedOptions(defaults: UserDefaults = SZSharedUserDefaults.defaults) -> Bool {
+        static func hasStoredAdvancedOptions(defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> Bool {
             let keys = [
                 storeSymbolicLinksKey,
                 storeHardLinksKey,
@@ -480,7 +480,7 @@ extension CompressDialogController {
         private static func advancedBoolPairState(valueKey: String,
                                                   setKey: String,
                                                   defaultValue: Bool,
-                                                  defaults: UserDefaults) -> AdvancedBoolPairState
+                                                  defaults: PreferencesStore) -> AdvancedBoolPairState
         {
             let value = defaults.bool(forKey: valueKey, default: defaultValue)
             let isSet = defaults.bool(forKey: setKey, default: value != defaultValue)
@@ -490,7 +490,7 @@ extension CompressDialogController {
         }
 
         private static func advancedTimePrecisionState(defaults fallbackState: AdvancedTimePrecisionState,
-                                                       store: UserDefaults) -> AdvancedTimePrecisionState
+                                                       store: PreferencesStore) -> AdvancedTimePrecisionState
         {
             let value = store.enumValue(forKey: timePrecisionKey, default: fallbackState.value)
             let isSet = store.bool(forKey: timePrecisionSetKey,
@@ -501,7 +501,7 @@ extension CompressDialogController {
         }
 
         static func advancedOptions(defaults fallbackState: AdvancedOptionsState,
-                                    store: UserDefaults = SZSharedUserDefaults.defaults) -> AdvancedOptionsState
+                                    store: PreferencesStore = SZSharedUserDefaults.defaults) -> AdvancedOptionsState
         {
             AdvancedOptionsState(
                 storeSymbolicLinks: store.bool(forKey: storeSymbolicLinksKey,
@@ -536,7 +536,7 @@ extension CompressDialogController {
         }
 
         static func recordAdvancedOptions(_ state: AdvancedOptionsState,
-                                          defaults: UserDefaults = SZSharedUserDefaults.defaults)
+                                          defaults: PreferencesStore = SZSharedUserDefaults.defaults)
         {
             defaults.set(state.storeSymbolicLinks, forKey: storeSymbolicLinksKey)
             defaults.set(state.storeHardLinks, forKey: storeHardLinksKey)
@@ -563,7 +563,7 @@ extension CompressDialogController {
                            encryptNames: Bool,
                            showPassword: Bool,
                            memoryUsage: String,
-                           defaults: UserDefaults = SZSharedUserDefaults.defaults)
+                           defaults: PreferencesStore = SZSharedUserDefaults.defaults)
         {
             defaults.set(format, forKey: formatKey)
             defaults.set(updateMode.rawValue, forKey: updateModeKey)

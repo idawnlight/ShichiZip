@@ -2,16 +2,17 @@ import XCTest
 
 /// Tests for the extract dialog workflow — the flow that previously caused a crash.
 final class ExtractDialogUITests: ShichiZipUITestCase {
-    override var additionalLaunchArguments: [String] {
+    override var launchesInSetUp: Bool { !name.contains("testExtractHonorsDisabledSeparateFolderPreference") }
+
+    override var initialPreferences: [String: Any] {
         [
-            "-LanguageOverride", "en",
-            "-FileManager.ToolbarStyle", "expanded",
-            "-FileManager.ShowArchiveToolbar", "YES",
-            "-FileManager.ExtractSplitDestination", "YES",
-            "-FileManager.ExtractPathMode", "0",
-            "-MoveArchiveToTrashAfterExtraction", "NO",
-            "-RevealAfterExtractInFileManager", "NO",
-            "-RevealAfterTransfer", "NO",
+            "FileManager.ToolbarStyle": "expanded",
+            "FileManager.ShowArchiveToolbar": true,
+            "FileManager.ExtractSplitDestination": true,
+            "FileManager.ExtractPathMode": 0,
+            "MoveArchiveToTrashAfterExtraction": false,
+            "RevealAfterExtractInFileManager": false,
+            "RevealAfterTransfer": false,
         ]
     }
 
@@ -160,10 +161,7 @@ final class ExtractDialogUITests: ShichiZipUITestCase {
     }
 
     func testExtractHonorsDisabledSeparateFolderPreference() throws {
-        app.terminate()
-        let keyIndex = try XCTUnwrap(app.launchArguments.firstIndex(of: "-FileManager.ExtractSplitDestination"))
-        app.launchArguments[keyIndex + 1] = "NO"
-        app.launch()
+        try launch(preferences: ["FileManager.ExtractSplitDestination": false])
         try checkSelectedFileExtraction(separateFolder: false)
     }
 

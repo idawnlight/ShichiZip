@@ -1,5 +1,6 @@
 #import "SZModalDialogController.h"
 
+#import "../Bridge/SZBridgeCommon.h"
 #import "SZDialogPresenter.h"
 
 static const CGFloat SZModalDialogMinimumContentWidth = 440.0;
@@ -369,6 +370,9 @@ static NSString* SZModalDialogAppDisplayName(void) {
         _cancelButtonIndex = cancelButtonIndex;
         _selectedButtonIndex = cancelButtonIndex;
 
+        if (SZSharedPreferences().inMemory) {
+            window.restorable = NO;
+        }
         window.title = SZModalDialogAppDisplayName();
         window.titleVisibility = NSWindowTitleHidden;
         window.titlebarAppearsTransparent = YES;

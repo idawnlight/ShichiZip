@@ -7,8 +7,10 @@ import XCTest
 /// reflected in the file list within roughly one second (FSEvents latency
 /// plus the 2-second timer heartbeat).
 final class AutoRefreshUITests: ShichiZipUITestCase {
-    override var additionalLaunchArguments: [String] {
-        ["-FileManager.AutoRefresh", "YES"]
+    override var initialPreferences: [String: Any] {
+        [
+            "FileManager.AutoRefresh": true,
+        ]
     }
 
     // MARK: - Tests

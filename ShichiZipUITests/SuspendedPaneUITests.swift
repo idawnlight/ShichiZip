@@ -1,8 +1,10 @@
 import XCTest
 
 final class SuspendedPaneUITests: ShichiZipUITestCase {
-    override var additionalLaunchArguments: [String] {
-        ["-FileManager.IsDualPane", "NO"]
+    override var initialPreferences: [String: Any] {
+        [
+            "FileManager.IsDualPane": false,
+        ]
     }
 
     private func closeDirectory() {

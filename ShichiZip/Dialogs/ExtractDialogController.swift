@@ -42,7 +42,7 @@ final class ExtractDialogController: NSObject {
     }
 
     private enum DialogPreferences {
-        private static var defaults: UserDefaults {
+        private static var defaults: PreferencesStore {
             SZSharedUserDefaults.defaults
         }
 

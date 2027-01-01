@@ -2,12 +2,11 @@ import XCTest
 
 /// Tests for the compress (Add to Archive) dialog.
 final class CompressDialogUITests: ShichiZipUITestCase {
-    override var additionalLaunchArguments: [String] {
+    override var initialPreferences: [String: Any] {
         [
-            "-LanguageOverride", "en",
-            "-FileManager.ExtractSplitDestination", "YES",
-            "-MoveArchiveToTrashAfterExtraction", "NO",
-            "-RevealAfterTransfer", "NO",
+            "FileManager.ExtractSplitDestination": true,
+            "MoveArchiveToTrashAfterExtraction": false,
+            "RevealAfterTransfer": false,
         ]
     }
 

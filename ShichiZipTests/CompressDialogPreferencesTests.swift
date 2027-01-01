@@ -9,7 +9,7 @@ import XCTest
 @MainActor
 final class CompressDialogPreferencesTests: XCTestCase {
     func testSecondDialogPreservesSevenZipMethodAndCodecOptions() throws {
-        let defaults = try makeIsolatedDefaults()
+        let defaults = PreferencesStore()
         let sourceURL = try makeSourceFile(named: "sample.txt")
 
         #if SHICHIZIP_ZS_VARIANT
@@ -68,7 +68,7 @@ final class CompressDialogPreferencesTests: XCTestCase {
     }
 
     func testPerFormatPreferencesStayIsolatedAcrossFormatSwitches() throws {
-        let defaults = try makeIsolatedDefaults()
+        let defaults = PreferencesStore()
         let sourceURL = try makeSourceFile(named: "report.txt")
 
         // 1. Save custom 7z options (PPMd + custom order/dictionary + non-solid).
@@ -143,7 +143,7 @@ final class CompressDialogPreferencesTests: XCTestCase {
     }
 
     func testSwitchingThroughNonSolidFormatRestoresDefaultSolidModeForSevenZip() throws {
-        let defaults = try makeIsolatedDefaults()
+        let defaults = PreferencesStore()
         let sourceURL = try makeSourceFile(named: "solid-check.txt")
 
         let dialog = CompressDialogController(sourceURLs: [sourceURL],
@@ -162,7 +162,7 @@ final class CompressDialogPreferencesTests: XCTestCase {
     }
 
     func testUnsupportedStoredFormatPreferencesFallBackToValidDefaults() throws {
-        let defaults = try makeIsolatedDefaults()
+        let defaults = PreferencesStore()
         let sourceURL = try makeSourceFile(named: "fallback.txt")
 
         CompressDialogController.DialogPreferences.record(format: "7z",
@@ -201,16 +201,6 @@ final class CompressDialogPreferencesTests: XCTestCase {
         XCTAssertEqual(content.selectedSolidOption()?.value, true)
         XCTAssertEqual(content.currentThreadText(), "Auto")
         XCTAssertEqual(content.selectedEncryptionOption()?.value, .AES256)
-    }
-
-    private func makeIsolatedDefaults() throws -> UserDefaults {
-        let suiteName = "CompressDialogPreferencesTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        addTeardownBlock {
-            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
-        }
-        return defaults
     }
 
     private func makeSourceFile(named fileName: String) throws -> URL {

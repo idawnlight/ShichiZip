@@ -94,7 +94,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
     private let baseDirectory: URL
     private let messageText: String?
     private let suggestedBaseName: String
-    private let preferenceDefaults: UserDefaults
+    private let preferenceDefaults: PreferencesStore
     let supportedFormatInfoByName: [String: SZFormatInfo]
     private let availableFormats: [FormatOption]
     private let hasStoredAdvancedPreferences: Bool
@@ -124,7 +124,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
     init(sourceURLs: [URL],
          baseDirectory: URL? = nil,
          message: String? = nil,
-         preferenceDefaults: UserDefaults = SZSharedUserDefaults.defaults)
+         preferenceDefaults: PreferencesStore = SZSharedUserDefaults.defaults)
     {
         let normalizedSourceURLs = sourceURLs.map(\.standardizedFileURL)
         let resolvedBaseDirectory = (baseDirectory ?? Self.suggestedBaseDirectory(for: normalizedSourceURLs)).standardizedFileURL

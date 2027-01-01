@@ -38,7 +38,7 @@ enum SZL10n {
     }
 
     /// Reload after a language change or before a new out-of-process preview.
-    static func reloadBundle(defaults: UserDefaults = SZSharedUserDefaults.defaults) {
+    static func reloadBundle(defaults: PreferencesStore = SZSharedUserDefaults.defaults) {
         let newBundle = makeBundle(defaults: defaults)
         bundleStorage.withLock { $0 = newBundle }
     }
@@ -183,7 +183,7 @@ enum SZL10n {
         return codes
     }
 
-    private static func makeBundle(defaults: UserDefaults = SZSharedUserDefaults.defaults) -> Bundle {
+    private static func makeBundle(defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> Bundle {
         let override = defaults.string(forKey: "LanguageOverride") ?? ""
         let bundle = baseBundle
         guard !override.isEmpty else { return bundle }

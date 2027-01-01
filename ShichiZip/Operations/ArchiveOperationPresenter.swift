@@ -40,6 +40,7 @@ final class ArchiveOperationPresenter: NSObject, NSWindowDelegate {
             rootView: OperationProgressView(model: model),
         )
         let window = NSWindow(contentViewController: hostingController)
+        if SZSharedUserDefaults.isTesting { window.isRestorable = false }
         window.title = AppBuildInfo.appDisplayName()
         window.styleMask = [.titled, .closable, .resizable]
         window.setContentSize(Self.standardContentSize)

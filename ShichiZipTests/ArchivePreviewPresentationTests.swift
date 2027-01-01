@@ -118,13 +118,8 @@ final class ArchivePreviewPresentationTests: XCTestCase {
         XCTAssertEqual(columns.map(\.width), [250, 80, 100, 180])
     }
 
-    func testArchiveColumnsResolveStoredMainAppVisibilityOrderAndWidths() throws {
-        let suiteName = "ArchivePreviewPresentationTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer {
-            defaults.removePersistentDomain(forName: suiteName)
-        }
-
+    func testArchiveColumnsResolveStoredMainAppVisibilityOrderAndWidths() {
+        let defaults = PreferencesStore()
         let folderTypeID = FileManagerViewPreferences.archiveListViewFolderTypeID(formatName: "Zip")
         let mainAppInfo = FileManagerViewPreferences.ListViewInfo(
             sortKey: "name",

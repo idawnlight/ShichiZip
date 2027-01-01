@@ -57,6 +57,7 @@ class FileManagerWindowController: NSWindowController, NSWindowDelegate, NSUserI
             backing: .buffered,
             defer: false,
         )
+        if SZSharedUserDefaults.isTesting { window.isRestorable = false }
         window.title = AppBuildInfo.appDisplayName()
         window.minSize = FileManagerWindowPreferences.minimumSize
         if !FileManagerWindowPreferences.applySavedWindowFrameIfNeeded(to: window) {
@@ -332,13 +333,13 @@ class FileManagerWindowController: NSWindowController, NSWindowDelegate, NSUserI
             return
         }
 
-        let identifier = NSToolbar.Identifier(unified ? "FileManagerUnifiedToolbar" : "FileManagerToolbar")
+        let identifier = FileManagerToolbarPreferences.identifier(unified ? "FileManagerUnifiedToolbar" : "FileManagerToolbar")
         if !unified || toolbar == nil || toolbar.identifier != identifier {
             toolbar = NSToolbar(identifier: identifier)
             toolbar.delegate = self
             toolbar.displayMode = FileManagerToolbarPreferences.showsButtonText ? .iconAndLabel : .iconOnly
             toolbar.allowsUserCustomization = unified
-            toolbar.autosavesConfiguration = unified
+            toolbar.autosavesConfiguration = unified && !SZSharedUserDefaults.isTesting
             toolbarDisplayModeObservation = toolbar.observe(\.displayMode, options: [.initial, .new]) { toolbar, _ in
                 MainActor.assumeIsolated {
                     FileManagerToolbarPreferences.setShowsButtonText(toolbar.displayMode != .iconOnly)

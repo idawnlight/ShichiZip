@@ -6,7 +6,7 @@ enum SZSettingsMigrations {
         run(defaults: SZSharedUserDefaults.defaults)
     }()
 
-    static var defaults: UserDefaults {
+    static var defaults: PreferencesStore {
         preparePreferences()
         return SZSharedUserDefaults.defaults
     }
@@ -20,7 +20,7 @@ enum SZSettingsMigrations {
     /// Keep historical names as string literals here, not cases in SZSettingsKey.
     /// Removing a link ends support for that upgrade path: if the current key cannot
     /// be reached, it stays absent and SZSettings supplies its normal default.
-    static func run(defaults: UserDefaults) {
+    static func run(defaults: PreferencesStore) {
         let migrator = SZPreferenceMigrator(defaults: defaults)
         migrator.migrate(newKeys: [
             SZSettingsKey.revealAfterExtractInFileManager.rawValue,
@@ -32,7 +32,7 @@ enum SZSettingsMigrations {
 }
 
 struct SZPreferenceMigrator {
-    let defaults: UserDefaults
+    let defaults: PreferencesStore
 
     /// Copies the old value into missing destination keys, then removes the old key.
     /// Existing destination values are preserved.

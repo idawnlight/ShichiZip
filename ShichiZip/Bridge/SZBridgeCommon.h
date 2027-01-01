@@ -4,6 +4,7 @@
 #pragma once
 
 // Workaround for BOOL typedef conflict between 7-Zip (int) and ObjC (bool on arm64)
+#import "../../vendor/SZPreferences.h"
 #import "SZArchive.h"
 #import "SZOperationSession.h"
 #import <Foundation/Foundation.h>
@@ -105,7 +106,7 @@ static inline NSError* SZMakeDetailedError(NSInteger code, NSString* desc, NSStr
                            }];
 }
 
-FOUNDATION_EXPORT NSUserDefaults* SZSharedNSUserDefaults(void);
+FOUNDATION_EXPORT id<SZPreferences> SZSharedPreferences(void);
 FOUNDATION_EXPORT NSBundle* SZLocalizationBundle(void);
 
 /// Look up a localized string: checks App.strings first, then Upstream.strings.
@@ -139,11 +140,11 @@ static inline uint32_t SZRoundUpByteCountToGB(uint64_t byteCount) {
 }
 
 static inline BOOL SZExtractionMemoryLimitIsEnabled(void) {
-    return [SZSharedNSUserDefaults() boolForKey:SZExtractionMemoryLimitEnabledPreferenceKey];
+    return [SZSharedPreferences() boolForKey:SZExtractionMemoryLimitEnabledPreferenceKey];
 }
 
 static inline uint32_t SZConfiguredExtractionMemoryLimitGB(void) {
-    const NSInteger storedValue = [SZSharedNSUserDefaults() integerForKey:SZExtractionMemoryLimitGBPreferenceKey];
+    const NSInteger storedValue = [SZSharedPreferences() integerForKey:SZExtractionMemoryLimitGBPreferenceKey];
     return storedValue > 0 ? (uint32_t)storedValue : 4;
 }
 
@@ -159,9 +160,9 @@ static inline void SZPostSettingsDidChange(NSString* key) {
 
 static inline void SZPersistExtractionMemoryLimitGB(uint32_t limitGB) {
     const NSInteger resolvedLimitGB = MAX((NSInteger)limitGB, 1);
-    NSUserDefaults* defaults = SZSharedNSUserDefaults();
-    [defaults setBool:YES forKey:SZExtractionMemoryLimitEnabledPreferenceKey];
-    [defaults setInteger:resolvedLimitGB forKey:SZExtractionMemoryLimitGBPreferenceKey];
+    id<SZPreferences> defaults = SZSharedPreferences();
+    [defaults setObject:@YES forKey:SZExtractionMemoryLimitEnabledPreferenceKey];
+    [defaults setObject:@(resolvedLimitGB) forKey:SZExtractionMemoryLimitGBPreferenceKey];
     SZPostSettingsDidChange(SZExtractionMemoryLimitEnabledPreferenceKey);
     SZPostSettingsDidChange(SZExtractionMemoryLimitGBPreferenceKey);
 }

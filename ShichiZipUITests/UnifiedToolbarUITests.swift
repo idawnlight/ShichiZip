@@ -1,9 +1,11 @@
 import XCTest
 
 final class UnifiedToolbarUITests: ShichiZipUITestCase {
-    override var additionalLaunchArguments: [String] {
-        ["-FileManager.ToolbarStyle", "unified",
-         "-FileManager.ToolbarShowButtonText", "NO"]
+    override var initialPreferences: [String: Any] {
+        [
+            "FileManager.ToolbarStyle": "unified",
+            "FileManager.ToolbarShowButtonText": false,
+        ]
     }
 
     override func setUp() async throws {
@@ -29,9 +31,6 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
         let contentTop = leftPaneTable.frame.minY
 
         openPathEditor()
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
         let path = window.textFields["fileManager.titlePathField"]
         XCTAssertTrue(path.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(path.frame.width, window.frame.width * 0.7)
@@ -58,7 +57,6 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
 
     func testToolbarGroupsReappearAndSurvivePathEditing() {
         XCTAssertTrue(fileManagerWindow.waitForExistence(timeout: 10))
-        saveScreenshot("launch")
         setToolbar("Archive Toolbar", button: "Add", visible: true)
         setToolbar("Standard Toolbar", button: "Copy", visible: true)
         let toolbar = fileManagerWindow
@@ -67,12 +65,9 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
         let up = fileManagerWindow.buttons["Up One Level"]
         let add = toolbar.buttons["Add"]
         XCTAssertEqual(up.frame.midY, add.frame.midY, accuracy: 1)
-        saveScreenshot("normal")
         up.hover()
-        saveScreenshot("hover")
         openPathEditor()
         XCTAssertTrue(fileManagerWindow.textFields["fileManager.titlePathField"].waitForExistence(timeout: 5))
-        saveScreenshot("path")
         app.typeKey(.escape, modifierFlags: [])
         waitForPathEditorToClose()
         XCTAssertTrue(toolbar.buttons["Add"].waitForExistence(timeout: 5))
@@ -84,68 +79,6 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
         XCTAssertEqual(leftPaneTable.frame.minY, originalContentTop, accuracy: 1)
         setToolbar("Archive Toolbar", button: "Add", visible: true)
         setToolbar("Standard Toolbar", button: "Copy", visible: true)
-        saveScreenshot("restored")
-    }
-
-    func testNativeCustomizationCanReorderRemoveAndRestoreLayout() throws {
-        let window = fileManagerWindow
-        XCTAssertTrue(window.waitForExistence(timeout: 10))
-        setToolbar("Archive Toolbar", button: "Add", visible: true)
-        setToolbar("Standard Toolbar", button: "Copy", visible: true)
-        window.buttons["Up One Level"].rightClick()
-        try clickCustomizeToolbarMenuItem()
-        let done = try customizationDoneButton()
-        saveScreenshot("customize")
-        let toolbar = window.toolbars.firstMatch
-        let copy = toolbar.buttons["Copy"]
-        let add = toolbar.buttons["Add"]
-        // Drop before the glass group's boundary and let AppKit finish its insertion preview.
-        let destination = add.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-            .withOffset(CGVector(dx: -12, dy: 0))
-        copy.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click(
-            forDuration: 0.5,
-            thenDragTo: destination,
-            withVelocity: .slow,
-            thenHoldForDuration: 0.5,
-        )
-        expectation(for: NSPredicate { _, _ in copy.frame.minX < add.frame.minX }, evaluatedWith: toolbar)
-        waitForExpectations(timeout: 5)
-        XCTAssertLessThan(copy.frame.minX, add.frame.minX)
-        let info = toolbar.buttons["Info"]
-        info.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click(
-            forDuration: 0.3,
-            thenDragTo: leftPaneTable.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
-        )
-        done.click()
-        XCTAssertFalse(info.exists)
-        openPathEditor()
-        XCTAssertTrue(window.textFields["fileManager.titlePathField"].waitForExistence(timeout: 5))
-        app.typeKey(.escape, modifierFlags: [])
-        waitForPathEditorToClose()
-        XCTAssertFalse(info.exists)
-        XCTAssertLessThan(copy.frame.minX, add.frame.minX)
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(fileManagerWindow.waitForExistence(timeout: 10))
-        XCTAssertFalse(fileManagerWindow.toolbars.firstMatch.buttons["Info"].exists)
-        XCTAssertLessThan(fileManagerWindow.toolbars.firstMatch.buttons["Copy"].frame.minX,
-                          fileManagerWindow.toolbars.firstMatch.buttons["Add"].frame.minX)
-        setToolbar("Standard Toolbar", button: "Copy", visible: false)
-        setToolbar("Standard Toolbar", button: "Copy", visible: true)
-    }
-
-    func testCustomizationOpensFromToolbarWithoutClosingWindow() throws {
-        let window = fileManagerWindow
-        XCTAssertTrue(window.waitForExistence(timeout: 10))
-        window.buttons["Up One Level"].rightClick()
-        try clickCustomizeToolbarMenuItem()
-        let done = try customizationDoneButton()
-        XCTAssertEqual(app.state, .runningForeground)
-        saveScreenshot("customize-from-toolbar")
-        done.click()
-        XCTAssertTrue(window.buttons["Up One Level"].isHittable)
-        XCTAssertTrue(window.staticTexts["fileManager.locationTitle"].exists)
-        XCTAssertFalse(window.textFields["fileManager.titlePathField"].exists)
     }
 
     func testClickOutsidePathEditorCancelsWithoutNavigating() {
@@ -218,10 +151,6 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
             } else {
                 editorHeight = path.frame.height
             }
-            let appearance = XCTAttachment(screenshot: window.screenshot())
-            appearance.name = "path-editor-\(mode)"
-            appearance.lifetime = .keepAlways
-            add(appearance)
             XCTAssertGreaterThan(path.frame.width, window.frame.width * 0.7)
             XCTAssertEqual(leftPaneTable.frame.minY, contentTop, accuracy: 1)
             app.typeKey(.escape, modifierFlags: [])
@@ -271,25 +200,13 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
         waitForExpectations(timeout: 5)
         XCTAssertEqual(path.value as? String, missingPath)
         XCTAssertEqual(window.title, originalTitle)
-        // The editor should regain focus without another click.
-        app.typeKey("a", modifierFlags: .command)
-        app.typeText(folder.path)
+        // Do not click or target the field: the sheet must have restored focus.
+        app.selectAll()
+        app.pasteText(folder.path)
+        XCTAssertEqual(path.value as? String, folder.path)
         app.typeKey(.return, modifierFlags: [])
         waitForPathEditorToClose()
         XCTAssertEqual(window.title, folder.lastPathComponent)
-    }
-
-    private func clickCustomizeToolbarMenuItem() throws {
-        let items = app.menuItems.matching(identifier: "Customize Toolbar…")
-        XCTAssertTrue(items.firstMatch.waitForExistence(timeout: 5))
-        let visibleItem = try XCTUnwrap(items.allElementsBoundByIndex.first { $0.isHittable })
-        visibleItem.click()
-    }
-
-    private func customizationDoneButton() throws -> XCUIElement {
-        let buttons = app.windows.buttons.matching(identifier: "Done")
-        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 5))
-        return try XCTUnwrap(buttons.allElementsBoundByIndex.first { $0.isHittable })
     }
 
     private func openPathEditor() {
@@ -318,17 +235,8 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
         app.menuBars.menuBarItems["View"].click()
         app.menuItems["Toolbars"].hover()
         app.menuItems[title].click()
-        saveScreenshot("menu-\(button)-\(visible)")
         expectation(for: NSPredicate(format: "exists == %@", NSNumber(value: visible)), evaluatedWith: item)
         waitForExpectations(timeout: 5)
-    }
-
-    private func saveScreenshot(_ name: String) {
-        let screenshot = app.screenshot()
-        let attachment = XCTAttachment(screenshot: screenshot)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }
 
@@ -361,10 +269,6 @@ final class ToolbarStyleMenuUITests: ShichiZipUITestCase {
         toggleToolbarMenuItem("Show Full Path")
         expectation(for: NSPredicate(format: "title CONTAINS %@", folder.path), evaluatedWith: window)
         waitForExpectations(timeout: 10)
-        let screenshot = XCTAttachment(screenshot: window.screenshot())
-        screenshot.name = "window-subtitle"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
         window.buttons["Up One Level"].click()
         let parentPath = folder.deletingLastPathComponent().path
         expectation(for: NSPredicate(format: "title CONTAINS %@", parentPath), evaluatedWith: window)

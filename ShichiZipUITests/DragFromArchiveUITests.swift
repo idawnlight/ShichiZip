@@ -8,14 +8,14 @@ import XCTest
 /// and nested archive operations (open archive inside archive, drag out).
 ///
 /// All tests launch in dual-pane mode via the `FileManager.IsDualPane`
-/// launch argument.
+/// test preference.
 final class DragFromArchiveUITests: ShichiZipUITestCase {
     // MARK: - Launch with dual-pane mode
 
-    override var additionalLaunchArguments: [String] {
-        // NSUserDefaults picks up launch arguments as `-key value` pairs,
-        // so this forces the file manager into two-column mode.
-        ["-FileManager.IsDualPane", "YES"]
+    override var initialPreferences: [String: Any] {
+        [
+            "FileManager.IsDualPane": true,
+        ]
     }
 
     // MARK: - Pane-scoped element accessors

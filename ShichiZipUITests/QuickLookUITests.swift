@@ -4,8 +4,10 @@ import XCTest
 ///
 /// Launches with the Finder-like shortcut preset so Space triggers Quick Look.
 final class QuickLookUITests: ShichiZipUITestCase {
-    override var additionalLaunchArguments: [String] {
-        ["-FileManagerShortcutPreset", "0"]
+    override var initialPreferences: [String: Any] {
+        [
+            "FileManagerShortcutPreset": 0,
+        ]
     }
 
     func testQuickLookOpensForFilesystemFile() throws {

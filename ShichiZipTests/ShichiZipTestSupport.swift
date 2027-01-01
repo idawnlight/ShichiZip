@@ -22,6 +22,16 @@ struct ZipFixtureRecord {
 }
 
 extension XCTestCase {
+    /// Restore any value inherited from the scheme, even if the test throws.
+    func setTestEnvironment(_ name: String, to value: String) throws {
+        let previous = getenv(name).map { String(cString: $0) }
+        guard setenv(name, value, 1) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EINVAL) }
+        addTeardownBlock {
+            let result = previous.map { setenv(name, $0, 1) } ?? unsetenv(name)
+            XCTAssertEqual(result, 0, "Could not restore \(name)")
+        }
+    }
+
     func skipIfAffectedByIsolatedDeinitTaskLocalRuntimeBug() throws {
         // https://github.com/swiftlang/swift/issues/85663
         // Fixed in https://github.com/swiftlang/swift/pull/85204 but only released with Swift 6.3+, so skip affected macOS 26.0-26.3 runtimes.

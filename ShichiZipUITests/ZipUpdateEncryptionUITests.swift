@@ -2,11 +2,12 @@ import XCTest
 
 /// Updates existing ZIPs through the real Copy To / Move To workflow.
 final class ZipUpdateEncryptionUITests: ShichiZipUITestCase {
-    override var additionalLaunchArguments: [String] {
-        ["-FileManager.IsDualPane", "NO",
-         "-LanguageOverride", "en",
-         "-RevealAfterTransfer", "NO",
-         "-SZShowPasswordInPrompts", "NO"]
+    override var initialPreferences: [String: Any] {
+        [
+            "FileManager.IsDualPane": false,
+            "RevealAfterTransfer": false,
+            "SZShowPasswordInPrompts": false,
+        ]
     }
 
     func testAESUpdateValidatesPasswordAndEncryptsAddedAndReplacedFiles() throws {

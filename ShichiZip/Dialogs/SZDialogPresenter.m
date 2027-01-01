@@ -52,7 +52,7 @@ static SZDialogAction* SZDialogActionMake(NSString* title, SZDialogActionRole ro
 
         _showPasswordButton = [NSButton checkboxWithTitle:SZLocalizedString(@"password.showPassword") target:self action:@selector(togglePasswordVisibility:)];
         _showPasswordButton.translatesAutoresizingMaskIntoConstraints = NO;
-        _showPasswordButton.state = [SZSharedNSUserDefaults() boolForKey:SZShowPasswordPreferenceKey] ? NSControlStateValueOn : NSControlStateValueOff;
+        _showPasswordButton.state = [SZSharedPreferences() boolForKey:SZShowPasswordPreferenceKey] ? NSControlStateValueOn : NSControlStateValueOff;
         _showPasswordButton.accessibilityIdentifier = @"passwordPrompt.showPassword";
     }
     return self;
@@ -416,7 +416,7 @@ static SZDialogAction* SZDialogActionMake(NSString* title, SZDialogActionRole ro
         return NO;
     }
 
-    [SZSharedNSUserDefaults() setBool:accessoryController.showsPassword forKey:SZShowPasswordPreferenceKey];
+    [SZSharedPreferences() setObject:@(accessoryController.showsPassword) forKey:SZShowPasswordPreferenceKey];
     if (password) {
         *password = accessoryController.password;
     }

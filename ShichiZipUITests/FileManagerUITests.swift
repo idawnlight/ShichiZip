@@ -109,9 +109,11 @@ final class FileManagerUITests: ShichiZipUITestCase {
 }
 
 final class FileManagerListViewPreferencesUITests: ShichiZipUITestCase {
-    override var additionalLaunchArguments: [String] {
-        ["-FileManager.IsDualPane", "NO",
-         "-FileManager.ListViewInfo.FSFolder", Self.fileSystemListViewInfoArgumentValue]
+    override var initialPreferences: [String: Any] {
+        [
+            "FileManager.IsDualPane": false,
+            "FileManager.ListViewInfo.FSFolder": Self.fileSystemListViewInfoArgumentValue,
+        ]
     }
 
     func testRestoresSortingAndColumnWidthsFromDefaults() throws {
@@ -145,7 +147,7 @@ final class FileManagerListViewPreferencesUITests: ShichiZipUITestCase {
                              "Saved name column width should be reflected in the name cell text field")
     }
 
-    private static let fileSystemListViewInfoArgumentValue: String = {
+    private static let fileSystemListViewInfoArgumentValue: Data = {
         let propertyList: [String: Any] = [
             "version": 1,
             "sortKey": "size",
@@ -163,9 +165,11 @@ final class FileManagerListViewPreferencesUITests: ShichiZipUITestCase {
 }
 
 final class FileManagerHiddenColumnPreferencesUITests: ShichiZipUITestCase {
-    override var additionalLaunchArguments: [String] {
-        ["-FileManager.IsDualPane", "NO",
-         "-FileManager.ListViewInfo.FSFolder", Self.fileSystemListViewInfoArgumentValue]
+    override var initialPreferences: [String: Any] {
+        [
+            "FileManager.IsDualPane": false,
+            "FileManager.ListViewInfo.FSFolder": Self.fileSystemListViewInfoArgumentValue,
+        ]
     }
 
     func testRestoresHiddenColumnsFromDefaults() throws {
@@ -189,7 +193,7 @@ final class FileManagerHiddenColumnPreferencesUITests: ShichiZipUITestCase {
                              "Saved name column width should still be restored when a preceding size column is hidden")
     }
 
-    private static let fileSystemListViewInfoArgumentValue: String = {
+    private static let fileSystemListViewInfoArgumentValue: Data = {
         let propertyList: [String: Any] = [
             "version": 1,
             "sortKey": "name",
@@ -206,12 +210,11 @@ final class FileManagerHiddenColumnPreferencesUITests: ShichiZipUITestCase {
     }()
 }
 
-private func encodedListViewInfoArgumentValue(_ propertyList: [String: Any]) -> String {
+private func encodedListViewInfoArgumentValue(_ propertyList: [String: Any]) -> Data {
     do {
-        let data = try PropertyListSerialization.data(fromPropertyList: propertyList,
-                                                      format: .xml,
-                                                      options: 0)
-        return "<data>\(data.base64EncodedString())</data>"
+        return try PropertyListSerialization.data(fromPropertyList: propertyList,
+                                                  format: .xml,
+                                                  options: 0)
     } catch {
         fatalError("Could not encode list-view defaults for UI test: \(error)")
     }

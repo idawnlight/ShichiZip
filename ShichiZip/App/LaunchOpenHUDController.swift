@@ -152,6 +152,7 @@ final class LaunchOpenHUDController: NSObject {
                             styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered,
                             defer: false)
+        if SZSharedUserDefaults.isTesting { panel.isRestorable = false }
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true

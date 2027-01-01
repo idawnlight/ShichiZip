@@ -13,8 +13,16 @@ enum FileManagerTemporaryDirectorySupport {
     private static let directoryCreationAttempts = 16
     private static let managedRootPrefixes = ["7zE", "7zO", "7zQ", "7zS"]
 
+    static let testDirectory: URL? = {
+        guard SZSharedUserDefaults.isTesting,
+              let path = ProcessInfo.processInfo.environment["SHICHIZIP_UI_TEST_DIRECTORY"], !path.isEmpty else { return nil }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+    }()
+
     static func rootDirectory(fileManager: FileManager = .default) -> URL {
-        fileManager.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
+        testDirectory ?? fileManager.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
     }
 
     static func makeTemporaryDirectory(prefix: String,

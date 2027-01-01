@@ -17,14 +17,16 @@ final class ShichiZipDocumentController: NSDocumentController {
 @MainActor
 enum RecentArchiveHistory {
     static var recentArchiveURLs: [URL] {
-        documentController.recentDocumentURLs
+        SZSharedUserDefaults.isTesting ? [] : documentController.recentDocumentURLs
     }
 
     static func recordOpenedArchive(_ url: URL) {
+        guard !SZSharedUserDefaults.isTesting else { return }
         documentController.recordRecentArchive(url)
     }
 
     static func clear(_ sender: Any? = nil) {
+        guard !SZSharedUserDefaults.isTesting else { return }
         documentController.clearRecentDocuments(sender)
     }
 

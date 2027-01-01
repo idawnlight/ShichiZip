@@ -9,7 +9,7 @@ enum ArchivePreviewPreferences {
     static let defaultExpansionDepth = 3
     static let maximumExpansionDepth = 10
 
-    static func expansionDepth(defaults: UserDefaults = SZSharedUserDefaults.defaults) -> Int {
+    static func expansionDepth(defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> Int {
         normalizedExpansionDepth(defaults.integer(forKey: expansionDepthKey, default: defaultExpansionDepth))
     }
 
@@ -17,7 +17,7 @@ enum ArchivePreviewPreferences {
         min(max(0, depth), maximumExpansionDepth)
     }
 
-    static func makeListDateFormatter(defaults: UserDefaults = SZSharedUserDefaults.defaults) -> DateFormatter {
+    static func makeListDateFormatter(defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> DateFormatter {
         FileManagerTimestampPreferences.makeListDateFormatter(defaults: defaults)
     }
 }

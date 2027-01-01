@@ -80,7 +80,7 @@ enum LaunchOpenBrowseModifier: String {
 // MARK: - Settings Access
 
 enum SZSettings {
-    private static var defaults: UserDefaults {
+    private static var defaults: PreferencesStore {
         SZSettingsMigrations.defaults
     }
 

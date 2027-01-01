@@ -8,15 +8,14 @@ import XCTest
 @MainActor
 class ShichiZipUITestCase: XCTestCase {
     var app: XCUIApplication!
+    private var launched = false
+    private var directories: [URL] = []
 
-    /// Extra launch arguments for subclasses.
-    var additionalLaunchArguments: [String] {
-        []
-    }
-
-    private static let defaultLaunchArguments: [String] = []
+    var launchesInSetUp: Bool { true }
+    var initialPreferences: [String: Any] { [:] }
 
     private static let defaultLaunchEnvironment: [String: String] = [
+        "SHICHIZIP_TEST_HOST": "1",
         "SHICHIZIP_FORCE_DEFAULT_LAUNCH": "1",
         "SHICHIZIP_DISABLE_LIST_VIEW_INFO_PERSISTENCE": "1",
         "SHICHIZIP_DISABLE_SMART_QUICK_EXTRACT_REVEAL": "1",
@@ -26,16 +25,33 @@ class ShichiZipUITestCase: XCTestCase {
         try await super.setUp()
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments += Self.defaultLaunchArguments
-        app.launchArguments += additionalLaunchArguments
+        if launchesInSetUp { try launch() }
+    }
+
+    func launch(preferences: [String: Any] = [:], archive: URL? = nil) throws {
+        precondition(!launched, "A journey gets exactly one cold launch")
+        let baseline: [String: Any] = [
+            "LanguageOverride": "en", "RememberRecentArchives": false,
+            "RevealAfterTransfer": false, "RevealAfterExtractInFileManager": false,
+            "LaunchOpenRevealAfterExtract": false, "MoveArchiveToTrashAfterExtraction": false,
+        ]
+        let seed = baseline.merging(initialPreferences) { _, value in value }.merging(preferences) { _, value in value }
+        let data = try PropertyListSerialization.data(fromPropertyList: seed, format: .binary, options: 0)
         app.launchEnvironment.merge(Self.defaultLaunchEnvironment) { _, new in new }
+        app.launchEnvironment["SHICHIZIP_UI_TEST_PREFERENCES_V1"] = data.base64EncodedString()
+        app.launchEnvironment["SHICHIZIP_UI_TEST_DIRECTORY"] = try makeTemporaryDirectory(named: "Launch").path
+        app.launchEnvironment["SHICHIZIP_UI_TEST_LAUNCH_OPEN_ARCHIVES"] = archive?.path
+        launched = true
         app.launch()
     }
 
     override func tearDown() async throws {
-        if let app {
+        if launched, let app, app.state != .notRunning {
             app.terminate()
-            _ = app.wait(for: .notRunning, timeout: 5)
+            XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))
+        }
+        if !launched || app.state == .notRunning {
+            for directory in directories { try? FileManager.default.removeItem(at: directory) }
         }
         app = nil
         try await super.tearDown()
@@ -68,14 +84,12 @@ class ShichiZipUITestCase: XCTestCase {
     }
 
     /// Creates a temporary directory for test fixtures and returns its path.
-    /// Registers a teardown block to remove it.
+    /// Keep watched fixtures alive until the app has exited.
     func makeTemporaryDirectory(named name: String = "UITest") throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("ShichiZipUITests-\(name)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock {
-            try? FileManager.default.removeItem(at: url)
-        }
+        directories.append(url)
         return url
     }
 

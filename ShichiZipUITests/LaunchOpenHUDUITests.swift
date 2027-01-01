@@ -1,11 +1,13 @@
 import XCTest
 
 final class LaunchOpenHUDUITests: ShichiZipUITestCase {
+    override var launchesInSetUp: Bool { false }
+
     func testExtractNowButtonExtractsArchive() throws {
         let fixture = try makeTestArchive(named: "launch-open-extract-now",
                                           payloads: ["payload.txt": "extract now"])
-        relaunchForLaunchOpenHUD(archiveURL: fixture.archive,
-                                 delaySeconds: 10.0)
+        try launchForLaunchOpenHUD(archiveURL: fixture.archive,
+                                   delaySeconds: 10.0)
 
         let extractButton = launchOpenHUDButton("launchOpenHUD.extractNow")
         XCTAssertTrue(extractButton.waitForExistence(timeout: 10), "Extract Now should be visible")
@@ -18,8 +20,8 @@ final class LaunchOpenHUDUITests: ShichiZipUITestCase {
     func testBrowseButtonOpensArchiveContentsInsteadOfExtracting() throws {
         let fixture = try makeTestArchive(named: "launch-open-browse",
                                           payloads: ["browse.txt": "browse instead"])
-        relaunchForLaunchOpenHUD(archiveURL: fixture.archive,
-                                 delaySeconds: 10.0)
+        try launchForLaunchOpenHUD(archiveURL: fixture.archive,
+                                   delaySeconds: 10.0)
 
         let browseButton = launchOpenHUDButton("launchOpenHUD.browse")
         XCTAssertTrue(browseButton.waitForExistence(timeout: 10), "Browse should be visible")
@@ -35,37 +37,26 @@ final class LaunchOpenHUDUITests: ShichiZipUITestCase {
     func testCountdownExtractsEvenWhenQuitAfterLastWindowCloseIsEnabled() throws {
         let fixture = try makeTestArchive(named: "launch-open-countdown",
                                           payloads: ["countdown.txt": "countdown"])
-        relaunchForLaunchOpenHUD(archiveURL: fixture.archive,
-                                 delaySeconds: 0.5,
-                                 quitAfterLastWindowClosed: true)
+        try launchForLaunchOpenHUD(archiveURL: fixture.archive,
+                                   delaySeconds: 0.5,
+                                   quitAfterLastWindowClosed: true)
 
         XCTAssertTrue(waitForFile(at: fixture.directory.appendingPathComponent("countdown.txt"), timeout: 20),
                       "Countdown expiry should extract before the app is allowed to quit")
     }
 
-    private func relaunchForLaunchOpenHUD(archiveURL: URL,
-                                          delaySeconds: TimeInterval,
-                                          quitAfterLastWindowClosed: Bool = false)
+    private func launchForLaunchOpenHUD(archiveURL: URL,
+                                        delaySeconds: TimeInterval,
+                                        quitAfterLastWindowClosed: Bool = false) throws
     {
-        app.terminate()
-        _ = app.wait(for: .notRunning, timeout: 5)
-
-        app = XCUIApplication()
-        app.launchArguments = [
-            "-LaunchOpenDefaultAction", "extract",
-            "-LaunchOpenRevealAfterExtract", "NO",
-            "-LaunchOpenBrowseModifier", "control",
-            "-SZLaunchOpenDelaySeconds", "\(delaySeconds)",
-            "-MoveArchiveToTrashAfterExtraction", "NO",
-            "-QuitAfterLastWindowClosed", quitAfterLastWindowClosed ? "YES" : "NO",
-        ]
-        app.launchEnvironment = [
-            "SHICHIZIP_FORCE_DEFAULT_LAUNCH": "1",
-            "SHICHIZIP_DISABLE_LIST_VIEW_INFO_PERSISTENCE": "1",
-            "SHICHIZIP_DISABLE_SMART_QUICK_EXTRACT_REVEAL": "1",
-            "SHICHIZIP_UI_TEST_LAUNCH_OPEN_ARCHIVES": archiveURL.path,
-        ]
-        app.launch()
+        try launch(preferences: [
+            "LaunchOpenDefaultAction": "extract",
+            "LaunchOpenRevealAfterExtract": false,
+            "LaunchOpenBrowseModifier": "control",
+            "SZLaunchOpenDelaySeconds": delaySeconds,
+            "MoveArchiveToTrashAfterExtraction": false,
+            "QuitAfterLastWindowClosed": quitAfterLastWindowClosed,
+        ], archive: archiveURL)
     }
 
     private func launchOpenHUDButton(_ identifier: String) -> XCUIElement {

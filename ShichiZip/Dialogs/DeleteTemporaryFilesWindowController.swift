@@ -112,6 +112,7 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered,
                               defer: false)
+        if SZSharedUserDefaults.isTesting { window.isRestorable = false }
         window.title = SZL10n.string("app.deleteTempFiles.title")
         window.minSize = NSSize(width: 700, height: 380)
         window.center()

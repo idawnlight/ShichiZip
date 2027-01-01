@@ -32,6 +32,8 @@ targets:
         path: ../../ShichiZip/Utilities/SZL10n.swift
       - &archive_preview_shared_defaults_source
         path: ../../ShichiZip/Utilities/SZSharedUserDefaults.swift
+      - &archive_preview_preferences_store_source
+        path: ../../ShichiZip/Utilities/PreferencesStore.swift
       - &archive_preview_preferences_source
         path: ../../ShichiZip/Utilities/ArchivePreviewPreferences.swift
       - &archive_preview_timestamp_preferences_source
@@ -43,6 +45,7 @@ targets:
       - &archive_preview_item_presentation_source
         path: ../../ShichiZip/Utilities/ArchiveItemPresentation.swift
     dependencies: &archive_preview_dependencies
+      - sdk: AppIntents.framework
       - sdk: AppKit.framework
       - sdk: QuickLookUI.framework
       - sdk: UniformTypeIdentifiers.framework
@@ -188,12 +191,14 @@ targets:
       - *archive_preview_objc_log_source
       - *archive_preview_localization_source
       - *archive_preview_shared_defaults_source
+      - *archive_preview_preferences_store_source
       - *archive_preview_preferences_source
       - *archive_preview_timestamp_preferences_source
       - *archive_preview_column_source
       - *archive_preview_column_preferences_source
       - *archive_preview_item_presentation_source
     dependencies:
+      - sdk: AppIntents.framework
       - sdk: AppKit.framework
       - sdk: QuickLookUI.framework
       - sdk: UniformTypeIdentifiers.framework

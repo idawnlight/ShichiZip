@@ -8,16 +8,45 @@ enum SZSharedUserDefaults {
     private static let migrationVersionKey = "ShichiZip.SharedUserDefaultsMigrationVersion"
     private static let currentMigrationVersion = 1
 
-    static var defaults: UserDefaults {
-        sharedDefaults ?? .standard
-    }
+    /// Resolve once, before any lazy Swift or bridge access can open a native suite.
+    static let isTesting: Bool = {
+        #if DEBUG
+            let environment = ProcessInfo.processInfo.environment
+            return environment["SHICHIZIP_TEST_HOST"] != nil || environment.keys.contains { $0.hasPrefix("SHICHIZIP_UI_TEST_") } ||
+                environment["XCTestConfigurationFilePath"] != nil || environment["XCTestBundlePath"] != nil ||
+                NSClassFromString("XCTestCase") != nil
+        #else
+            return false
+        #endif
+    }()
+
+    static let defaults: PreferencesStore = {
+        #if DEBUG
+            if isTesting {
+                return testPreferences(encoded: ProcessInfo.processInfo.environment["SHICHIZIP_UI_TEST_PREFERENCES_V1"])
+            }
+        #endif
+        return PreferencesStore(userDefaults: sharedDefaults ?? .standard)
+    }()
+
+    #if DEBUG
+        static func testPreferences(encoded: String?) -> PreferencesStore {
+            let store = PreferencesStore()
+            if let encoded, let data = Data(base64Encoded: encoded),
+               let seed = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+            {
+                for (key, value) in seed { store.set(value, forKey: key) }
+            }
+            return store
+        }
+    #endif
 
     /// macOS only persists App Group preference suites and containers when the
     /// binary is signed with a real Team Identifier matching `<TeamID>.<GroupName>`.
-    static let appGroupIdentifier: String? = resolveCurrentProcessAppGroupIdentifier()
+    static let appGroupIdentifier: String? = isTesting ? nil : resolveCurrentProcessAppGroupIdentifier()
 
     /// Foundation documents UserDefaults as thread-safe, but does not declare it Sendable.
-    nonisolated(unsafe) static let sharedDefaults: UserDefaults? = {
+    private nonisolated(unsafe) static let sharedDefaults: UserDefaults? = {
         guard let appGroupIdentifier else {
             return nil
         }
@@ -83,66 +112,40 @@ enum SZSharedUserDefaults {
     }
 
     static func migrateStandardDefaultsIfNeeded() {
-        _ = migrateStandardDefaultsIfNeeded(appGroupIdentifier: appGroupIdentifier,
-                                            sharedDefaults: sharedDefaults,
-                                            standardDefaults: .standard,
-                                            appDefaultsDomainName: Bundle.main.bundleIdentifier)
-    }
-
-    @discardableResult
-    static func migrateStandardDefaultsIfNeeded(appGroupIdentifier: String?,
-                                                sharedDefaults: UserDefaults?,
-                                                standardDefaults: UserDefaults,
-                                                appDefaultsDomainName: String?) -> Bool
-    {
-        guard let appGroupIdentifier,
-              let sharedDefaults,
-              let appDefaultsDomainName,
+        guard !isTesting, let appGroupIdentifier, let sharedDefaults,
+              let appDomain = Bundle.main.bundleIdentifier,
               sharedDefaults.integer(forKey: migrationVersionKey) < currentMigrationVersion
-        else {
-            return false
-        }
+        else { return }
 
-        migrateDefaultsDomain(named: appDefaultsDomainName,
-                              from: standardDefaults,
-                              to: sharedDefaults,
-                              destinationDomainName: appGroupIdentifier,
-                              removesSourceDomain: true)
-        sharedDefaults.set(currentMigrationVersion, forKey: migrationVersionKey)
-        return true
+        let standard = UserDefaults.standard
+        migrateStandardDefaultsIfNeeded(from: standard.persistentDomain(forName: appDomain),
+                                        existing: sharedDefaults.persistentDomain(forName: appGroupIdentifier) ?? [:],
+                                        to: defaults)
+        {
+            standard.removePersistentDomain(forName: appDomain)
+        }
     }
 
+    /// Only the production entry point can read or delete a named domain.
     @discardableResult
-    static func migrateDefaultsDomain(named sourceDomainName: String,
-                                      from source: UserDefaults,
-                                      to destination: UserDefaults,
-                                      destinationDomainName: String,
-                                      removesSourceDomain: Bool) -> Int
+    static func migrateStandardDefaultsIfNeeded(from source: [String: Any]?,
+                                                existing: [String: Any],
+                                                to shared: PreferencesStore?,
+                                                removeSource: () -> Void) -> Bool
     {
-        guard let sourceDomain = source.persistentDomain(forName: sourceDomainName) else {
-            return 0
-        }
-
-        let destinationDomain = destination.persistentDomain(forName: destinationDomainName) ?? [:]
-        var migratedCount = 0
-        for (key, value) in sourceDomain {
-            guard destinationDomain[key] == nil else {
-                continue
+        guard let shared, shared.integer(forKey: migrationVersionKey) < currentMigrationVersion else { return false }
+        if let source {
+            for (key, value) in source where existing[key] == nil {
+                shared.set(value, forKey: key)
             }
-
-            destination.set(value, forKey: key)
-            migratedCount += 1
+            removeSource()
         }
-
-        if removesSourceDomain {
-            source.removePersistentDomain(forName: sourceDomainName)
-        }
-
-        return migratedCount
+        shared.set(currentMigrationVersion, forKey: migrationVersionKey)
+        return true
     }
 }
 
-extension UserDefaults {
+extension PreferencesStore {
     func bool(forKey key: String, default defaultValue: Bool) -> Bool {
         object(forKey: key) == nil ? defaultValue : bool(forKey: key)
     }

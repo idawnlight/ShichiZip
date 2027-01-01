@@ -7,8 +7,8 @@ import XCTest
 #endif
 
 final class SharedArchivePreferencesTests: XCTestCase {
-    func testAppAndPreviewFormattersDoNotShareMutableInstances() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testAppAndPreviewFormattersDoNotShareMutableInstances() {
+        let defaults = PreferencesStore()
         defaults.set(false, forKey: "FileManager.TimestampSystemFormat")
         defaults.set(4, forKey: "FileManager.TimestampLevel")
         defaults.set(true, forKey: "FileManager.TimestampUTC")
@@ -26,8 +26,8 @@ final class SharedArchivePreferencesTests: XCTestCase {
                        "yyyy-MM-dd HH:mm:ss.SSSSSSSSS")
     }
 
-    func testNewPreviewFormatterReadsChangedTimestampPreferences() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testNewPreviewFormatterReadsChangedTimestampPreferences() {
+        let defaults = PreferencesStore()
         defaults.set(false, forKey: "FileManager.TimestampSystemFormat")
         defaults.set(0, forKey: "FileManager.TimestampLevel")
         let first = ArchivePreviewPreferences.makeListDateFormatter(defaults: defaults)
@@ -42,8 +42,8 @@ final class SharedArchivePreferencesTests: XCTestCase {
         XCTAssertEqual(first.dateFormat, "yyyy-MM-dd")
     }
 
-    func testReloadBundleRefreshesLanguageForAnotherPreview() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testReloadBundleRefreshesLanguageForAnotherPreview() {
+        let defaults = PreferencesStore()
         defer { SZL10n.reloadBundle() }
 
         defaults.set("en", forKey: "LanguageOverride")
@@ -59,10 +59,10 @@ final class SharedArchivePreferencesTests: XCTestCase {
         XCTAssertEqual(SZL10n.string("app.fileManager.statusFiles"), "files")
     }
 
-    func testBundleReloadKeepsInjectedSuitesIsolatedAndClearsInvalidOverrides() throws {
-        let english = try makeIsolatedDefaults()
-        let chinese = try makeIsolatedDefaults()
-        let fallback = try makeIsolatedDefaults()
+    func testBundleReloadKeepsInjectedSuitesIsolatedAndClearsInvalidOverrides() {
+        let english = PreferencesStore()
+        let chinese = PreferencesStore()
+        let fallback = PreferencesStore()
         defer { SZL10n.reloadBundle() }
 
         SZL10n.reloadBundle(defaults: fallback)
@@ -83,15 +83,5 @@ final class SharedArchivePreferencesTests: XCTestCase {
         english.removeObject(forKey: "LanguageOverride")
         SZL10n.reloadBundle(defaults: english)
         XCTAssertTrue(SZL10n.bundle === baseBundle)
-    }
-
-    private func makeIsolatedDefaults() throws -> UserDefaults {
-        let suiteName = "SharedArchivePreferencesTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        addTeardownBlock {
-            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
-        }
-        return defaults
     }
 }

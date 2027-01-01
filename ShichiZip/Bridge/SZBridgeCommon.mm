@@ -4,14 +4,10 @@
 #define INITGUID
 
 #include "SZBridgeCommon.h"
-#import <Security/Security.h>
 #include <os/lock.h>
 
-extern "C" void SZSetWorkDirUserDefaultsProvider(NSUserDefaults* _Nonnull (* _Nullable provider)(void));
-
-__attribute__((constructor))
-static void SZRegisterWorkDirUserDefaultsProvider(void) {
-    SZSetWorkDirUserDefaultsProvider(SZSharedNSUserDefaults);
+__attribute__((constructor)) static void SZRegisterWorkDirPreferences(void) {
+    SZSetWorkDirPreferencesProvider(SZSharedPreferences);
 }
 
 NSString* const SZArchiveErrorDomain = @"SZArchiveErrorDomain";
@@ -21,56 +17,6 @@ NSString* const SZArchiveMutationReopenFailedErrorKey = @"SZArchiveMutationReope
 // ============================================================
 // Shared preferences and localization
 // ============================================================
-
-static NSString* _Nullable SZResolvedEntitledAppGroupIdentifier(void) {
-    id rawIdentifier = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"ShichiZipQuickActionAppGroupIdentifier"];
-    NSString* identifier = [rawIdentifier isKindOfClass:NSString.class]
-        ? [rawIdentifier stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
-        : nil;
-    const NSRange dotRange = identifier ? [identifier rangeOfString:@"."] : NSMakeRange(NSNotFound, 0);
-    if (dotRange.location == NSNotFound || dotRange.location == 0 || NSMaxRange(dotRange) >= identifier.length) {
-        return nil;
-    }
-
-    SecCodeRef code = NULL;
-    if (SecCodeCopySelf(kSecCSDefaultFlags, &code) != errSecSuccess || !code) {
-        return nil;
-    }
-    CFDictionaryRef signingInfoRef = NULL;
-    const OSStatus status = SecCodeCopySigningInformation(code, kSecCSDefaultFlags, &signingInfoRef);
-    CFRelease(code);
-    if (status != errSecSuccess || !signingInfoRef) {
-        return nil;
-    }
-
-    NSDictionary* signingInfo = CFBridgingRelease(signingInfoRef);
-    id rawSigningID = signingInfo[(__bridge NSString*)kSecCodeInfoIdentifier];
-    id rawFlags = signingInfo[(__bridge NSString*)kSecCodeInfoFlags];
-    if (![rawSigningID isKindOfClass:NSString.class] || [(NSString*)rawSigningID length] == 0 ||
-        ![rawFlags isKindOfClass:NSNumber.class] ||
-        ([(NSNumber*)rawFlags unsignedIntValue] & kSecCodeSignatureAdhoc) != 0) {
-        return nil;
-    }
-
-    id rawEntitlements = signingInfo[(__bridge NSString*)kSecCodeInfoEntitlementsDict];
-    id rawGroups = [rawEntitlements isKindOfClass:NSDictionary.class]
-        ? rawEntitlements[@"com.apple.security.application-groups"]
-        : nil;
-    return ([rawGroups isKindOfClass:NSArray.class] && [rawGroups containsObject:identifier]) ? identifier : nil;
-}
-
-NSUserDefaults* SZSharedNSUserDefaults(void) {
-    static NSUserDefaults* defaults;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        NSString* appGroupIdentifier = SZResolvedEntitledAppGroupIdentifier();
-        defaults = appGroupIdentifier ? [[NSUserDefaults alloc] initWithSuiteName:appGroupIdentifier] : nil;
-        if (!defaults) {
-            defaults = [NSUserDefaults standardUserDefaults];
-        }
-    });
-    return defaults;
-}
 
 NSBundle* SZLocalizationBundle(void) {
     static NSBundle* bundle;
@@ -112,7 +58,7 @@ static NSBundle* SZPreferredLocalizationBundle(NSBundle* baseBundle) {
     static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
     static NSString* cachedOverride;
     static NSBundle* cachedBundle;
-    NSString* override = [SZSharedNSUserDefaults() stringForKey:@"LanguageOverride"] ?: @"";
+    NSString* override = [SZSharedPreferences() stringForKey:@"LanguageOverride"] ?: @"";
 
     os_unfair_lock_lock(&lock);
     if (!cachedBundle || ![cachedOverride isEqualToString:override]) {

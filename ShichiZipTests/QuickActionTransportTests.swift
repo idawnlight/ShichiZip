@@ -10,21 +10,11 @@ import XCTest
 final class QuickActionTransportTests: XCTestCase {
     private var requestDirectoryURL: URL!
 
-    override func setUp() {
-        super.setUp()
-        setenv("SHICHIZIP_DISABLE_SMART_QUICK_EXTRACT_REVEAL", "1", 1)
-        requestDirectoryURL = try? makeTemporaryDirectory(named: #function,
-                                                          prefix: "ShichiZipQuickActionRequests")
-        if let requestDirectoryURL {
-            setenv("SHICHIZIP_QUICK_ACTION_REQUEST_DIRECTORY", requestDirectoryURL.path, 1)
-        }
-    }
-
-    override func tearDown() {
-        unsetenv("SHICHIZIP_QUICK_ACTION_REQUEST_DIRECTORY")
-        requestDirectoryURL = nil
-        unsetenv("SHICHIZIP_DISABLE_SMART_QUICK_EXTRACT_REVEAL")
-        super.tearDown()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        requestDirectoryURL = try makeTemporaryDirectory(named: #function, prefix: "ShichiZipQuickActionRequests")
+        try setTestEnvironment("SHICHIZIP_DISABLE_SMART_QUICK_EXTRACT_REVEAL", to: "1")
+        try setTestEnvironment("SHICHIZIP_QUICK_ACTION_REQUEST_DIRECTORY", to: requestDirectoryURL.path)
     }
 
     func testInfoPlistRegistersAdditionalArchiveAndDiskImageFileTypes() throws {
@@ -138,7 +128,7 @@ final class QuickActionTransportTests: XCTestCase {
         XCTAssertTrue(ShichiZipQuickActionTransport.canHandle(launchURL))
         XCTAssertEqual(consumedRequest.action, .smartQuickExtract)
         XCTAssertEqual(consumedRequest.fileURLs, [archiveURL.standardizedFileURL])
-        XCTAssertEqual(stagedPayloadURLs().count, 0)
+        XCTAssertEqual(try stagedPayloadURLs().count, 0)
     }
 
     func testCompressLaunchURLRoundTripsMultipleSelectedItems() throws {
@@ -154,7 +144,7 @@ final class QuickActionTransportTests: XCTestCase {
 
         XCTAssertEqual(consumedRequest.action, .compress)
         XCTAssertEqual(consumedRequest.fileURLs, sourceURLs.map(\.standardizedFileURL))
-        XCTAssertEqual(stagedPayloadURLs().count, 0)
+        XCTAssertEqual(try stagedPayloadURLs().count, 0)
     }
 
     func testSmartQuickExtractLaunchURLRejectsDifferentScheme() throws {
@@ -171,11 +161,11 @@ final class QuickActionTransportTests: XCTestCase {
                 return XCTFail("Expected invalidLaunchURL, got \(error)")
             }
         }
-        XCTAssertEqual(stagedPayloadURLs().count, 1)
+        XCTAssertEqual(try stagedPayloadURLs().count, 1)
 
         let consumedRequest = try ShichiZipQuickActionTransport.consumeRequest(from: launchURL)
         XCTAssertEqual(consumedRequest.action, .smartQuickExtract)
-        XCTAssertEqual(stagedPayloadURLs().count, 0)
+        XCTAssertEqual(try stagedPayloadURLs().count, 0)
     }
 
     func testReleasePayloadRemovesStagedRequestFile() throws {
@@ -183,11 +173,11 @@ final class QuickActionTransportTests: XCTestCase {
                                                   fileURLs: [URL(fileURLWithPath: "/tmp/archive.7z")])
         let launchURL = try ShichiZipQuickActionTransport.launchURL(for: request)
 
-        XCTAssertEqual(stagedPayloadURLs().count, 1)
+        XCTAssertEqual(try stagedPayloadURLs().count, 1)
 
         ShichiZipQuickActionTransport.releasePayload(for: launchURL)
 
-        XCTAssertEqual(stagedPayloadURLs().count, 0)
+        XCTAssertEqual(try stagedPayloadURLs().count, 0)
     }
 
     func testCleanupStalePayloadsRemovesOnlyExpiredFiles() throws {
@@ -475,10 +465,8 @@ final class QuickActionTransportTests: XCTestCase {
         XCTFail("Timed out waiting for file at \(url.path)")
     }
 
-    private func stagedPayloadURLs() -> [URL] {
-        (try? FileManager.default.contentsOfDirectory(at: requestDirectoryURL,
-                                                      includingPropertiesForKeys: nil,
-                                                      options: [])) ?? []
+    private func stagedPayloadURLs() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: requestDirectoryURL, includingPropertiesForKeys: nil)
     }
 
     private func loadSourceInfoPlist() throws -> [String: Any] {
