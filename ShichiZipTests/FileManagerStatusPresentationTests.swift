@@ -101,6 +101,56 @@ final class FileManagerStatusPresentationTests: XCTestCase {
         XCTAssertEqual(summary.fileSize, 4)
     }
 
+    func testArchiveItemDetailsExposeConsistentItemTitleLocationSubtitleAndMonospacedTechnicalFields() {
+        let item = ArchiveItem(index: 0,
+                               path: "docs/manual.pdf",
+                               name: "manual.pdf",
+                               size: 4096,
+                               packedSize: 2048,
+                               modifiedDate: nil,
+                               createdDate: nil,
+                               accessedDate: nil,
+                               crc: 0xDEAD_BEEF,
+                               isDirectory: false,
+                               isEncrypted: false,
+                               isAnti: false,
+                               method: "LZMA2",
+                               attributes: 0,
+                               position: 0,
+                               block: 0,
+                               comment: "",
+                               propertyValues: [
+                                   FileManagerColumnID.name.rawValue: "manual.pdf",
+                                   FileManagerColumnID.size.rawValue: "4 KB",
+                                   FileManagerColumnID.crc.rawValue: "DEADBEEF",
+                               ],
+                               reference: nil)
+        let properties = [
+            FileManagerArchiveEntryProperty(id: .name, titleKey: "column.name", title: "Name", valueType: 8),
+            FileManagerArchiveEntryProperty(id: .size, titleKey: "column.size", title: "Size", valueType: 21),
+            FileManagerArchiveEntryProperty(id: .crc, titleKey: "column.crc", title: "CRC", valueType: 19),
+        ]
+
+        let level = FileManagerArchiveLevel(filesystemDirectory: URL(filePath: "/tmp", directoryHint: .isDirectory),
+                                            archivePath: "/tmp/bundle.7z",
+                                            displayPathPrefix: "/tmp/bundle.7z",
+                                            archive: SZArchive(),
+                                            operationGate: FileManagerArchiveOperationGate(),
+                                            allEntries: [item],
+                                            entryProperties: properties,
+                                            currentSubdir: "docs",
+                                            temporaryDirectory: nil,
+                                            nestedIdentity: nil,
+                                            nestedWriteBackInfo: nil)
+        let details = FileManagerItemPresentation.details(for: item,
+                                                          entryProperties: properties,
+                                                          locationPath: level.sourceTreeLocationDisplayPath)
+        XCTAssertEqual(details.title, "manual.pdf")
+        XCTAssertEqual(details.subtitle, "/tmp/bundle.7z/docs")
+        XCTAssertEqual(details.fields.map(\.isMonospaced), [false, false, true])
+        XCTAssertTrue(details.details.contains("DEADBEEF"))
+    }
+
     func testArchiveSummaryOmitsUnknownSizeWithoutHidingKnownZero() {
         let unknown = makeArchiveItem(path: "unknown.bin", size: nil)
         let zero = makeArchiveItem(path: "empty.bin", size: 0)
@@ -157,6 +207,81 @@ final class FileManagerStatusPresentationTests: XCTestCase {
         ])
 
         XCTAssertNil(statistics.uncompressedSize)
+    }
+
+    func testCopyDialogSummaryRowsPreserveUpstreamConditionalTotalAndUnknownSizeSemantics() {
+        let zeroFolderSummary = makeSummary(fileCount: 3, folderCount: 2, fileSize: 4096, folderSize: 0)
+        let zeroFolderRows = FileManagerItemPresentation.copyDialogSummaryRows(for: zeroFolderSummary)
+        XCTAssertEqual(zeroFolderRows.map(\.value), [
+            "2  (\(sizeString(0)))",
+            "3  (\(sizeString(4096)))",
+        ])
+
+        let nonZeroBothSummary = makeSummary(fileCount: 3, folderCount: 2, fileSize: 4096, folderSize: 1024)
+        let nonZeroBothRows = FileManagerItemPresentation.copyDialogSummaryRows(for: nonZeroBothSummary)
+        XCTAssertEqual(nonZeroBothRows.map(\.value), [
+            "2  (\(sizeString(1024)))",
+            "3  (\(sizeString(4096)))",
+            sizeString(5120),
+        ])
+
+        let unknownFolderSizeSummary = makeSummary(fileCount: 2, folderCount: 1, fileSize: 2048, folderSize: nil)
+        let unknownFolderRows = FileManagerItemPresentation.copyDialogSummaryRows(for: unknownFolderSizeSummary)
+        XCTAssertEqual(unknownFolderRows.map(\.value), [
+            "1",
+            "2  (\(sizeString(2048)))",
+        ])
+    }
+
+    func testArchiveAndFileSystemOperationSourceInfoPreservePreviewSeparatorsOverflowAndDirectorySizeScope() throws {
+        let archiveItems = [
+            makeArchiveItem(path: "docs/guides", size: 0, isDirectory: true),
+            makeArchiveItem(path: "docs/a.txt", size: 10),
+            makeArchiveItem(path: "docs/b.txt", size: 20),
+            makeArchiveItem(path: "docs/removed.txt", size: 999, isAnti: true),
+        ]
+        let archiveInfo = FileManagerItemPresentation.archiveOperationSourceInfo(
+            location: "/tmp/bundle.7z/docs",
+            items: archiveItems,
+            previewItemLimit: 2,
+        )
+        XCTAssertTrue(archiveInfo.isArchiveLocation)
+        XCTAssertEqual(archiveInfo.location, "/tmp/bundle.7z/docs")
+        XCTAssertEqual(archiveInfo.previewItems, ["guides/", "a.txt"])
+        XCTAssertTrue(archiveInfo.hasHiddenPreviewItems)
+        XCTAssertEqual(archiveInfo.summaryRows.map(\.value), [
+            "1  (\(sizeString(0)))",
+            "3  (\(sizeString(30)))",
+        ])
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "ShichiZipSourceInfo-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let photosDir = tempRoot.appending(path: "Photos", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: photosDir, withIntermediateDirectories: true)
+        try Data("nested".utf8).write(to: photosDir.appending(path: "inside.txt", directoryHint: .notDirectory))
+        let noteURL = tempRoot.appending(path: "note.txt", directoryHint: .notDirectory)
+        try Data(repeating: 0x41, count: 128).write(to: noteURL)
+
+        let fsItems = [
+            FileSystemItem(url: photosDir),
+            FileSystemItem(url: noteURL),
+        ]
+        let fsInfo = FileManagerItemPresentation.fileSystemOperationSourceInfo(
+            location: tempRoot.path,
+            items: fsItems,
+            previewItemLimit: 5,
+        )
+        XCTAssertFalse(fsInfo.isArchiveLocation)
+        XCTAssertEqual(fsInfo.previewItems, ["Photos/", "note.txt"])
+        XCTAssertFalse(fsInfo.hasHiddenPreviewItems)
+        // APFS directory metadata byte size (96) must not leak into Folders or total Size.
+        XCTAssertEqual(fsInfo.summaryRows.map(\.value), [
+            "1",
+            "1  (\(sizeString(128)))",
+        ])
     }
 
     @MainActor

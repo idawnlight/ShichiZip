@@ -349,15 +349,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, FileManagerDocumentOpenRouti
     }
 
     @IBAction func showAbout(_: Any?) {
-        let appName = AppBuildInfo.appDisplayName()
+        let metadata = AppBuildInfo.aboutMetadata()
         let details = AppBuildInfo.bundled7ZipLicense() ?? AppBuildInfo.missingLicenseMessage()
-        let summary = AppBuildInfo.aboutSummary()
         let parentWindow = NSApp.keyWindow ?? NSApp.mainWindow
+        let appIcon = NSApp.applicationIconImage.copy() as? NSImage
+        appIcon?.size = NSSize(width: 44, height: 44)
 
-        szShowDetailsDialog(title: SZL10n.string("app.menu.about", appName),
-                            summary: summary,
-                            details: details,
-                            detailsHeight: 320,
-                            for: parentWindow)
+        let controller = szMakeAboutDialogController(metadata: metadata,
+                                                     licenseText: details,
+                                                     detailsHeight: 280,
+                                                     customIcon: appIcon)
+        controller.szBeginSheetOrRunModal(for: parentWindow) { _ in }
     }
 }

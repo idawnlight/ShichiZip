@@ -416,4 +416,173 @@ enum DialogLayout {
         let folders = SZL10n.string("app.fileManager.statusItemCount", details.folderCount, folderUnit)
         return details.fileCount == 0 ? folders : SZL10n.string("app.fileManager.statusSummaryPair", folders, files)
     }
+
+    /// Builds the structured two-zone source summary & item-tree well used by Copy To, Move To,
+    /// and open-archive Extract dialogs, preserving upstream 7-Zip summary semantics and
+    /// single-line non-wrapping item rows (`SS_LEFTNOWORDWRAP`).
+    static func makeOperationSourceWell(_ info: FileManagerOperationSourceInfo,
+                                        minWidth: CGFloat) -> SZDetailsWellView
+    {
+        var sections: [NSView] = []
+        var measuredContentWidth: CGFloat = 0
+
+        if !info.summaryRows.isEmpty {
+            let keyWidth = min(
+                132,
+                max(52, info.summaryRows.map { measureLabelWidth($0.label, size: monoPathFontSize, weight: .medium) }.max() ?? 52),
+            )
+            let summaryGrid = NSGridView(numberOfColumns: 2, rows: 0)
+            summaryGrid.translatesAutoresizingMaskIntoConstraints = false
+            summaryGrid.rowSpacing = 3.5
+            summaryGrid.columnSpacing = 12
+            summaryGrid.rowAlignment = .firstBaseline
+            summaryGrid.column(at: 0).xPlacement = .leading
+            summaryGrid.column(at: 0).width = keyWidth
+            summaryGrid.column(at: 1).xPlacement = .leading
+
+            var maxValWidth: CGFloat = 0
+            for (idx, row) in info.summaryRows.enumerated() {
+                let keyLabel = makeLabel(row.label,
+                                         size: monoPathFontSize,
+                                         weight: .medium,
+                                         color: .secondaryLabelColor)
+                keyLabel.setAccessibilityIdentifier("sourceInfo.summary.key.\(idx)")
+                let valueLabel = makeLabel(row.value,
+                                           size: monoPathFontSize,
+                                           weight: .regular,
+                                           color: .labelColor,
+                                           monospacedDigits: true,
+                                           selectable: true)
+                valueLabel.setAccessibilityIdentifier("sourceInfo.summary.value.\(idx)")
+                maxValWidth = max(maxValWidth, measureLabelWidth(row.value, size: monoPathFontSize, monospacedDigits: true))
+                summaryGrid.addRow(with: [keyLabel, valueLabel])
+            }
+            measuredContentWidth = max(measuredContentWidth, keyWidth + 12 + maxValWidth)
+            sections.append(summaryGrid)
+        }
+
+        let hasTreeSection = !info.location.isEmpty || !info.previewItems.isEmpty
+        var separatorBox: NSBox?
+        if !sections.isEmpty, hasTreeSection {
+            let sep = makeHorizontalSeparator()
+            separatorBox = sep
+            sections.append(sep)
+        }
+
+        var treeContainerView: NSView?
+        if hasTreeSection {
+            let treeContainer = NSView()
+            treeContainer.translatesAutoresizingMaskIntoConstraints = false
+
+            let iconSize: CGFloat = 13
+            let iconSpacing: CGFloat = 5
+            let itemIndent = iconSize + iconSpacing
+
+            let symbolName = info.isArchiveLocation ? "doc.zipper" : "folder"
+            let iconView = NSImageView()
+            iconView.translatesAutoresizingMaskIntoConstraints = false
+            if let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
+                let config = NSImage.SymbolConfiguration(pointSize: 11.0, weight: .medium)
+                iconView.image = symbol.withSymbolConfiguration(config)
+            }
+            iconView.contentTintColor = .secondaryLabelColor
+            NSLayoutConstraint.activate([
+                iconView.widthAnchor.constraint(equalToConstant: iconSize),
+                iconView.heightAnchor.constraint(equalToConstant: iconSize),
+            ])
+
+            let locationLabel = makeSingleLineTruncatingMonoLabel(
+                info.location,
+                weight: .medium,
+                color: .secondaryLabelColor,
+                identifier: "sourceInfo.location",
+            )
+            measuredContentWidth = max(measuredContentWidth,
+                                       itemIndent + measureLabelWidth(info.location, size: monoPathFontSize, weight: .medium, monospaced: true))
+
+            treeContainer.addSubview(iconView)
+            treeContainer.addSubview(locationLabel)
+            NSLayoutConstraint.activate([
+                iconView.leadingAnchor.constraint(equalTo: treeContainer.leadingAnchor),
+                iconView.centerYAnchor.constraint(equalTo: locationLabel.centerYAnchor),
+                locationLabel.topAnchor.constraint(equalTo: treeContainer.topAnchor),
+                locationLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: iconSpacing),
+                locationLabel.trailingAnchor.constraint(lessThanOrEqualTo: treeContainer.trailingAnchor),
+            ])
+
+            var itemViews: [NSView] = []
+            for (idx, item) in info.previewItems.enumerated() {
+                let itemLabel = makeSingleLineTruncatingMonoLabel(
+                    item,
+                    weight: .regular,
+                    color: .labelColor,
+                    identifier: "sourceInfo.item.\(idx)",
+                )
+                measuredContentWidth = max(measuredContentWidth,
+                                           itemIndent + measureLabelWidth(item, size: monoPathFontSize, monospaced: true))
+                itemViews.append(itemLabel)
+            }
+            if info.hasHiddenPreviewItems {
+                let moreLabel = makeLabel("…",
+                                          size: monoPathFontSize,
+                                          weight: .regular,
+                                          color: .secondaryLabelColor,
+                                          monospaced: true)
+                moreLabel.setAccessibilityIdentifier("sourceInfo.more")
+                itemViews.append(moreLabel)
+            }
+
+            if !itemViews.isEmpty {
+                let itemsStack = vStack(itemViews, spacing: 2.5, alignment: .leading)
+                treeContainer.addSubview(itemsStack)
+                for itemView in itemViews {
+                    itemView.trailingAnchor.constraint(lessThanOrEqualTo: itemsStack.trailingAnchor).isActive = true
+                }
+                NSLayoutConstraint.activate([
+                    itemsStack.topAnchor.constraint(equalTo: locationLabel.bottomAnchor, constant: 4),
+                    itemsStack.leadingAnchor.constraint(equalTo: treeContainer.leadingAnchor, constant: itemIndent),
+                    itemsStack.trailingAnchor.constraint(equalTo: treeContainer.trailingAnchor),
+                    itemsStack.bottomAnchor.constraint(equalTo: treeContainer.bottomAnchor),
+                ])
+            } else {
+                locationLabel.bottomAnchor.constraint(equalTo: treeContainer.bottomAnchor).isActive = true
+            }
+
+            treeContainerView = treeContainer
+            sections.append(treeContainer)
+        }
+
+        let contentStack = vStack(sections, spacing: 7.5, alignment: .leading)
+        if let separatorBox {
+            separatorBox.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+        }
+        if let treeContainerView {
+            treeContainerView.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+        }
+
+        let insets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+        let well = SZDetailsWellView(contentView: contentStack, insets: insets)
+        let idealWidth = min(520, max(minWidth, insets.left + measuredContentWidth + insets.right))
+        well.widthAnchor.constraint(greaterThanOrEqualToConstant: idealWidth).isActive = true
+        return well
+    }
+
+    private static func makeSingleLineTruncatingMonoLabel(_ text: String,
+                                                          weight: NSFont.Weight,
+                                                          color: NSColor,
+                                                          identifier: String) -> NSTextField
+    {
+        let label = makeLabel(text,
+                              size: monoPathFontSize,
+                              weight: weight,
+                              color: color,
+                              monospaced: true,
+                              selectable: true)
+        label.usesSingleLineMode = true
+        label.lineBreakMode = .byTruncatingMiddle
+        label.toolTip = text
+        label.setContentCompressionResistancePriority(.init(49), for: .horizontal)
+        label.setAccessibilityIdentifier(identifier)
+        return label
+    }
 }

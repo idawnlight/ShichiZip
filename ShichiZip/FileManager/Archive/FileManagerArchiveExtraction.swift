@@ -38,7 +38,6 @@ struct FileManagerExtractionMaterialization: @unchecked Sendable {
             in: parentURL,
             prefix: FileManagerTemporaryDirectorySupport.extractionSidecarPrefix,
             fileManager: fileManager,
-            failureDescription: "A sidecar extraction directory could not be created.",
         )
         return FileManagerExtractionMaterialization(
             finalURL: standardizedFinalURL,

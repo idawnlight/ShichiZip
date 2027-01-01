@@ -78,6 +78,43 @@ struct FileManagerPaneTableModel {
         return content.item(at: itemRow)
     }
 
+    var isArchiveContent: Bool {
+        if case .archive = content { return true }
+        return false
+    }
+
+    var realRows: Range<Int> {
+        (showsParentRow ? 1 : 0) ..< rowCount
+    }
+
+    func hasSelectedItems(in selectedRowIndexes: IndexSet) -> Bool {
+        selectedRowIndexes.intersects(integersIn: 0 ..< rowCount)
+    }
+
+    func firstRealItem(in selectedRowIndexes: IndexSet) -> FileManagerPaneItem? {
+        selectedRowIndexes.integerGreaterThanOrEqualTo(realRows.lowerBound).flatMap(item(at:))
+    }
+
+    var displayedStatusSummary: FileManagerItemStatusSummary {
+        switch content {
+        case let .fileSystem(items): FileManagerItemPresentation.summary(for: items)
+        case let .archive(items): FileManagerItemPresentation.summary(for: items)
+        }
+    }
+
+    func selectedStatusSummary(in rows: IndexSet,
+                               displayed: FileManagerItemStatusSummary) -> FileManagerItemStatusSummary?
+    {
+        guard rows.intersects(integersIn: realRows) else { return nil }
+        if rows.contains(integersIn: realRows) { return displayed }
+        return switch content {
+        case .fileSystem:
+            FileManagerItemPresentation.summary(for: rows.lazy.compactMap { item(at: $0)?.fileSystemItem })
+        case .archive:
+            FileManagerItemPresentation.summary(for: rows.lazy.compactMap { item(at: $0)?.archiveItem })
+        }
+    }
+
     func selectedItems(in selectedRowIndexes: IndexSet) -> [FileManagerPaneItem] {
         selectedRowIndexes.compactMap { item(at: $0) }
     }

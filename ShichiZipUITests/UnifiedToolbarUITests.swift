@@ -1,61 +1,36 @@
 import XCTest
 
 final class UnifiedToolbarUITests: ShichiZipUITestCase {
-    override var initialPreferences: [String: Any] {
-        [
-            "FileManager.ToolbarStyle": "unified",
-            "FileManager.ToolbarShowButtonText": false,
-        ]
-    }
+    override var launchesInSetUp: Bool { false }
 
-    override func setUp() async throws {
-        try await super.setUp()
+    func testUnifiedPathEditingDisplayModesAndGroupVisibility() throws {
+        let root = try makeTemporaryDirectory(named: "ToolbarTitle").appending(component: "Toolbar")
+        let directory = root.appendingPathComponent("child", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try launch(preferences: ["FileManager.ToolbarStyle": "unified", "FileManager.ToolbarShowButtonText": false])
         XCTAssertTrue(fileManagerWindow.waitForExistence(timeout: 10))
         fileManagerWindow.buttons["Up One Level"].rightClick()
         app.menuItems["Icon Only"].click()
+        try step("Open and dismiss the title editor", checkRightClickOnTitleOpensPathEditor)
+        step("Click outside without navigating", checkClickOutsidePathEditorCancelsWithoutNavigating)
+        try step("Correct an invalid path with restored keyboard focus", checkInvalidPathKeepsEditorOpenForCorrection)
+        try step("Edit the exact path inside an archive", checkArchiveSubfolderUsesOriginalAddressBarPath)
+        step("Return to a physical directory") {
+            openPathEditor()
+            let field = fileManagerWindow.textFields["fileManager.titlePathField"]
+            field.selectAll()
+            field.pasteText(root.path)
+            app.typeKey(.return, modifierFlags: [])
+            waitForPathEditorToClose()
+            let child = leftPaneTable.cells.staticTexts[directory.lastPathComponent]
+            XCTAssertTrue(child.waitForExistence(timeout: 5))
+            child.click()
+        }
+        step("Enter and exit path editing in all native display modes", checkPathEditingPreservesNativeDisplayModes)
+        step("Hide and restore both toolbar groups around navigation") { checkToolbarGroups(folder: directory) }
     }
 
-    func testNavigationSurvivesHiddenToolbarsAndPathEditingKeepsHeight() throws {
-        let window = fileManagerWindow
-        XCTAssertTrue(window.waitForExistence(timeout: 10))
-        setToolbar("Archive Toolbar", button: "Add", visible: false)
-        setToolbar("Standard Toolbar", button: "Copy", visible: false)
-        let up = window.buttons["Up One Level"]
-        XCTAssertTrue(up.waitForExistence(timeout: 5))
-        XCTAssertTrue(up.isHittable)
-        XCTAssertGreaterThanOrEqual(up.frame.width, 28)
-        XCTAssertGreaterThanOrEqual(up.frame.height, 30)
-        let close = window.buttons["_XCUI:CloseWindow"]
-        XCTAssertEqual(up.frame.midY, close.frame.midY, accuracy: 2)
-        XCTAssertFalse(leftPanePathField.exists && leftPanePathField.isHittable)
-        let contentTop = leftPaneTable.frame.minY
-
-        openPathEditor()
-        let path = window.textFields["fileManager.titlePathField"]
-        XCTAssertTrue(path.waitForExistence(timeout: 5))
-        XCTAssertGreaterThan(path.frame.width, window.frame.width * 0.7)
-        XCTAssertEqual(leftPaneTable.frame.minY, contentTop, accuracy: 1)
-        app.typeKey(.escape, modifierFlags: [])
-        waitForPathEditorToClose()
-        XCTAssertTrue(up.waitForExistence(timeout: 5))
-
-        let folder = try makeTemporaryDirectory(named: "ToolbarTitle")
-        openPathEditor()
-        XCTAssertTrue(path.waitForExistence(timeout: 5))
-        path.selectAll()
-        path.pasteText(folder.path)
-        path.typeText("\r")
-        let titleMatches = NSPredicate(format: "title == %@", folder.lastPathComponent)
-        expectation(for: titleMatches, evaluatedWith: window)
-        waitForExpectations(timeout: 10)
-        XCTAssertTrue(up.isHittable)
-        up.click()
-        let parentMatches = NSPredicate(format: "title == %@", folder.deletingLastPathComponent().lastPathComponent)
-        expectation(for: parentMatches, evaluatedWith: window)
-        waitForExpectations(timeout: 10)
-    }
-
-    func testToolbarGroupsReappearAndSurvivePathEditing() {
+    private func checkToolbarGroups(folder: URL) {
         XCTAssertTrue(fileManagerWindow.waitForExistence(timeout: 10))
         setToolbar("Archive Toolbar", button: "Add", visible: true)
         setToolbar("Standard Toolbar", button: "Copy", visible: true)
@@ -77,11 +52,49 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
         setToolbar("Standard Toolbar", button: "Copy", visible: false)
         XCTAssertTrue(up.isHittable)
         XCTAssertEqual(leftPaneTable.frame.minY, originalContentTop, accuracy: 1)
+
+        checkNavigationWithHiddenToolbars(folder: folder)
         setToolbar("Archive Toolbar", button: "Add", visible: true)
         setToolbar("Standard Toolbar", button: "Copy", visible: true)
     }
 
-    func testClickOutsidePathEditorCancelsWithoutNavigating() {
+    private func checkNavigationWithHiddenToolbars(folder: URL) {
+        let window = fileManagerWindow
+        let up = window.buttons["Up One Level"]
+        XCTAssertTrue(up.waitForExistence(timeout: 5))
+        XCTAssertTrue(up.isHittable)
+        XCTAssertGreaterThanOrEqual(up.frame.width, 28)
+        XCTAssertGreaterThanOrEqual(up.frame.height, 30)
+        let close = window.buttons["_XCUI:CloseWindow"]
+        XCTAssertEqual(up.frame.midY, close.frame.midY, accuracy: 2)
+        XCTAssertFalse(leftPanePathField.exists && leftPanePathField.isHittable)
+        let contentTop = leftPaneTable.frame.minY
+
+        openPathEditor()
+        let path = window.textFields["fileManager.titlePathField"]
+        XCTAssertTrue(path.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(path.frame.width, window.frame.width * 0.7)
+        XCTAssertEqual(leftPaneTable.frame.minY, contentTop, accuracy: 1)
+        app.typeKey(.escape, modifierFlags: [])
+        waitForPathEditorToClose()
+        XCTAssertTrue(up.waitForExistence(timeout: 5))
+
+        openPathEditor()
+        XCTAssertTrue(path.waitForExistence(timeout: 5))
+        path.selectAll()
+        path.pasteText(folder.path)
+        path.typeText("\r")
+        let titleMatches = NSPredicate(format: "title == %@", folder.lastPathComponent)
+        expectation(for: titleMatches, evaluatedWith: window)
+        waitForExpectations(timeout: 10)
+        XCTAssertTrue(up.isHittable)
+        up.click()
+        let parentMatches = NSPredicate(format: "title == %@", folder.deletingLastPathComponent().lastPathComponent)
+        expectation(for: parentMatches, evaluatedWith: window)
+        waitForExpectations(timeout: 10)
+    }
+
+    private func checkClickOutsidePathEditorCancelsWithoutNavigating() {
         let window = fileManagerWindow
         XCTAssertTrue(window.waitForExistence(timeout: 10))
         let originalTitle = window.title
@@ -103,7 +116,7 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
         XCTAssertEqual(window.title, originalTitle)
     }
 
-    func testArchiveSubfolderUsesOriginalAddressBarPath() throws {
+    private func checkArchiveSubfolderUsesOriginalAddressBarPath() throws {
         let directory = try makeTemporaryDirectory(named: "ToolbarArchivePath")
         let nested = directory.appendingPathComponent("nested", isDirectory: true)
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
@@ -128,9 +141,7 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
         waitForPathEditorToClose()
     }
 
-    func testPathEditingPreservesNativeDisplayModes() {
-        // Collect every display mode even if one geometry assertion fails.
-        continueAfterFailure = true
+    private func checkPathEditingPreservesNativeDisplayModes() {
         let window = fileManagerWindow
         XCTAssertTrue(window.waitForExistence(timeout: 10))
         setToolbar("Archive Toolbar", button: "Add", visible: true)
@@ -138,10 +149,15 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
         let path = window.textFields["fileManager.titlePathField"]
         var editorHeight: CGFloat?
         for mode in ["Icon and Text", "Text Only", "Icon Only"] {
-            window.buttons["Add"].rightClick()
-            app.menuItems[mode].click()
+            let add = window.buttons["Add"]
+            XCTAssertTrue(add.isEnabled)
+            // With captions visible, the middle of the AX frame can fall between the icon and label.
+            add.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.33)).rightClick()
+            let choice = app.menuItems[mode]
+            XCTAssertTrue(choice.waitForExistence(timeout: 5))
+            choice.click()
             let originalWidth = up.frame.width
-            let originalActionFrame = window.buttons["Add"].frame
+            let originalActionFrame = add.frame
             let contentTop = leftPaneTable.frame.minY
             openPathEditor()
             XCTAssertTrue(path.waitForExistence(timeout: 5))
@@ -162,7 +178,7 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
         }
     }
 
-    func testRightClickOnTitleOpensPathEditor() throws {
+    private func checkRightClickOnTitleOpensPathEditor() throws {
         let window = fileManagerWindow
         XCTAssertTrue(window.waitForExistence(timeout: 10))
         let originalTitle = window.title
@@ -175,7 +191,7 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
         waitForPathEditorToClose()
     }
 
-    func testInvalidPathKeepsEditorOpenForCorrection() throws {
+    private func checkInvalidPathKeepsEditorOpenForCorrection() throws {
         let window = fileManagerWindow
         XCTAssertTrue(window.waitForExistence(timeout: 10))
         let originalTitle = window.title
@@ -240,26 +256,37 @@ final class UnifiedToolbarUITests: ShichiZipUITestCase {
     }
 }
 
-/// This class deliberately uses normal preferences so launch arguments cannot mask menu changes.
+/// Use writable, normal defaults. Both style toggles and language writes must take effect.
 final class ToolbarStyleMenuUITests: ShichiZipUITestCase {
-    func testWindowSubtitleTracksLocationAndCanBeDisabled() throws {
-        let window = fileManagerWindow
-        XCTAssertTrue(window.waitForExistence(timeout: 10))
-        let originallyShowsAddressBar = leftPanePathField.isHittable
-        if originallyShowsAddressBar {
-            toggleToolbarMenuItem("Unified Style")
-        }
-        defer {
-            if originallyShowsAddressBar {
+    override var launchesInSetUp: Bool { false }
+
+    func testToolbarStyleSubtitleAndLiveLanguageChanges() throws {
+        let root = try makeTemporaryDirectory(named: "WindowSubtitle")
+        let folder = root.appendingPathComponent("child", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try launch()
+        XCTAssertTrue(fileManagerWindow.waitForExistence(timeout: 10))
+        let startedExpanded = leftPanePathField.isHittable
+        step("Toggle Unified Style both ways; restore the original style") {
+            if !startedExpanded { checkSubtitle(in: folder) }
+            for expanded in [!startedExpanded, startedExpanded] {
                 toggleToolbarMenuItem("Unified Style")
+                expectation(for: NSPredicate(format: "hittable == %@", NSNumber(value: expanded)), evaluatedWith: leftPanePathField)
+                waitForExpectations(timeout: 5)
+                if !expanded, startedExpanded { checkSubtitle(in: folder) }
             }
+            XCTAssertEqual(leftPanePathField.isHittable, startedExpanded)
         }
+        try step("Switch Options, menus and toolbars to Chinese and back", checkLanguageRoundTrip)
+    }
+
+    private func checkSubtitle(in folder: URL) {
+        let window = fileManagerWindow
         let title = window.descendants(matching: .any).matching(identifier: "fileManager.locationTitle").firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         title.rightClick()
         let path = window.textFields["fileManager.titlePathField"]
         XCTAssertTrue(path.waitForExistence(timeout: 5))
-        let folder = try makeTemporaryDirectory(named: "WindowSubtitle")
         path.selectAll()
         path.pasteText(folder.path)
         path.typeText("\r")
@@ -272,6 +299,7 @@ final class ToolbarStyleMenuUITests: ShichiZipUITestCase {
         window.buttons["Up One Level"].click()
         let parentPath = folder.deletingLastPathComponent().path
         expectation(for: NSPredicate(format: "title CONTAINS %@", parentPath), evaluatedWith: window)
+        expectation(for: NSPredicate(format: "NOT (title CONTAINS %@)", folder.path), evaluatedWith: window)
         waitForExpectations(timeout: 10)
         toggleToolbarMenuItem("Show Full Path")
         XCTAssertFalse(window.title.contains(parentPath))
@@ -281,17 +309,5 @@ final class ToolbarStyleMenuUITests: ShichiZipUITestCase {
         app.menuBars.menuBarItems["View"].click()
         app.menuItems["Toolbars"].hover()
         app.menuItems[title].click()
-    }
-
-    func testUnifiedStyleCanBeDisabledAndReenabled() {
-        XCTAssertTrue(fileManagerWindow.waitForExistence(timeout: 10))
-        let originallyShowsAddressBar = leftPanePathField.isHittable
-        for expectedVisibility in [!originallyShowsAddressBar, originallyShowsAddressBar] {
-            app.menuBars.menuBarItems["View"].click()
-            app.menuItems["Toolbars"].hover()
-            app.menuItems["Unified Style"].click()
-            expectation(for: NSPredicate(format: "hittable == %@", NSNumber(value: expectedVisibility)), evaluatedWith: leftPanePathField)
-            waitForExpectations(timeout: 5)
-        }
     }
 }

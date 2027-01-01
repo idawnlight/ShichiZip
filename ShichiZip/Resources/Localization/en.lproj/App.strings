@@ -4,6 +4,9 @@
 "app.optional" = "Optional";
 "app.reenterPassword" = "Retype password";
 
+"app.about.bundleIdLabel" = "Bundle ID";
+"app.about.coreLabel" = "Core";
+
 "app.archive.error.addSourcesDifferentFolders" = "All items added to an open archive must come from the same folder.";
 "app.archive.error.cancelled" = "Cancelled";
 "app.archive.error.compressionFailedFormat" = "Compression failed (0x%08X)";
@@ -40,15 +43,13 @@
 "app.compress.excludeOfficeLockFilesHelp" = "Lock files that Word, WPS and similar apps create next to open documents (~$*, .~*)";
 "app.compress.order" = "Order:";
 
-"app.deleteTempFiles.deleteContents" = "Delete \"%@\" and all of its contents?";
-"app.deleteTempFiles.deleteFile" = "Delete \"%@\"?";
-"app.deleteTempFiles.deleteMultiple" = "Delete %d selected items?";
-"app.deleteTempFiles.deleting" = "Deleting selected items…";
-"app.deleteTempFiles.folder" = "Folder:";
+"app.deleteTempFiles.columnItem" = "Item";
 "app.deleteTempFiles.item" = "item";
 "app.deleteTempFiles.items" = "items";
-"app.deleteTempFiles.loading" = "Loading temporary files…";
-"app.deleteTempFiles.title" = "Delete Temporary Files";
+
+"app.dialog.archiveSizeLabel" = "Archive size:";
+"app.dialog.copied" = "Copied";
+"app.dialog.itemsLabel" = "Items:";
 
 "app.extract.createSeparateFolder" = "Create a separate destination folder";
 "app.extract.currentPaths" = "Current Paths";
@@ -134,7 +135,6 @@
 "app.fileManager.suspendedDescription" = "This pane has been closed. Click the button below or type a path in the address bar to reopen it.";
 "app.fileManager.testOK" = "Test OK";
 
-"app.launchOpen.action.browse" = "Browse";
 "app.launchOpen.action.extractNow" = "Extract Now";
 "app.launchOpen.countdown" = "Auto-extracts in %ds.";
 "app.launchOpen.title.many" = "Opening %d archives";
@@ -250,6 +250,8 @@
 "archive.cannotOpenFileAsArchive" = "Cannot open file \"{0}\" as archive";
 "archive.cannotUpdateFile" = "Cannot update file \"{0}\"";
 
+"checksum.calculating" = "Calculating checksum…";
+
 "compress.browse" = "Browse…";
 "compress.cpuThreads" = "CPU threads:";
 "compress.createSFX" = "Create Windows SFX archive";
@@ -264,6 +266,8 @@
 "settings.current" = "Current folder";
 
 "shell.openArchive" = "Open Archive…";
+
+"tools.deleteTempFiles" = "Delete Temporary Files…";
 
 "view.foldersHistory" = "Folders History…";
 "view.showHiddenFiles" = "Show Hidden Files";

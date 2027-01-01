@@ -642,13 +642,13 @@ enum FileManagerHashAlgorithm: Int, CaseIterable {
         self == .all ? [] : [bridgeName]
     }
 
-    func details(hashValues: [String: String]) -> String {
-        displayedAlgorithms
-            .map { currentAlgorithm in
-                let value = hashValues[currentAlgorithm.bridgeName] ?? "unavailable"
-                return "\(currentAlgorithm.title): \(value)"
-            }
-            .joined(separator: "\n")
+    func detailRows(hashValues: [String: String]) -> [SZDetailRow] {
+        displayedAlgorithms.map { currentAlgorithm in
+            let value = hashValues[currentAlgorithm.bridgeName] ?? SZL10n.string("error.unavailableData")
+            return SZDetailRow(label: currentAlgorithm.title,
+                               value: value,
+                               monospaced: true)
+        }
     }
 }
 

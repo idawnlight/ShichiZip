@@ -674,6 +674,70 @@ final class ModalDialogControllerTests: XCTestCase {
         XCTAssertTrue(confirmed)
     }
 
+    func testTemporaryFileSortKeepsTheLatestSelectionAndPartialDeleteReloadsRemainingFiles() async throws {
+        let directory = try makeTemporaryDirectory(named: "temp-files-window").resolvingSymlinksInPath()
+        let other = try makeTemporaryDirectory(named: "outside-temp-files-window")
+        let link = directory.appending(component: "outside")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: other)
+        XCTAssertFalse(FileManagerTemporaryDirectorySupport.isInsideRoot(link, root: directory))
+        let files = ["7zE00000001", "7zE00000002", "7zE00000003"].map { directory.appending(component: $0) }
+        let unmanaged = directory.appending(component: "unmanaged.txt")
+        for url in files + [unmanaged] { try Data(url.lastPathComponent.utf8).write(to: url) }
+        let controller = DeleteTemporaryFilesWindowController(fileManager: TemporaryFilesFixtureManager(directory: directory))
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let root = try XCTUnwrap(window.contentView)
+        let table = try XCTUnwrap(findView(withIdentifier: "deleteTempFiles.tableView", in: root) as? NSTableView)
+        let delete = try XCTUnwrap(findButton(withIdentifier: "deleteTempFiles.deleteButton", in: root))
+        func name(at row: Int) -> String? {
+            guard (0 ..< table.numberOfRows).contains(row) else { return nil }
+            let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView
+            return cell?.textField?.stringValue
+        }
+
+        table.sortDescriptors = [NSSortDescriptor(key: "name", ascending: true)]
+        controller.showWindow(nil)
+        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "numberOfRows == 3"), object: table)
+        await fulfillment(of: [loaded], timeout: 3)
+        XCTAssertEqual((0 ..< table.numberOfRows).compactMap(name), files.map(\.lastPathComponent))
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        table.sortDescriptors = [NSSortDescriptor(key: "name", ascending: false)]
+        // Change selection before the worker can publish to the main actor.
+        table.selectRowIndexes([2], byExtendingSelection: false)
+        let sorted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selectedRow == 0"), object: table)
+        await fulfillment(of: [sorted], timeout: 3)
+        XCTAssertEqual(name(at: table.selectedRow), files[2].lastPathComponent)
+        XCTAssertEqual(table.selectedRowIndexes, [0])
+
+        let path = try XCTUnwrap(findView(withIdentifier: "deleteTempFiles.pathField", in: root) as? NSTextField)
+        guard path.stringValue == directory.path,
+              (0 ..< table.numberOfRows).compactMap(name) == files.reversed().map(\.lastPathComponent)
+        else { return XCTFail("Only confirm deletion in the isolated fixture") }
+        table.selectAll(nil)
+        delete.performClick(nil)
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        let confirmation = try XCTUnwrap(sheet.windowController as? SZModalDialogController)
+        let cancel = try XCTUnwrap(findButton(withIdentifier: "modal.button.0", in: XCTUnwrap(sheet.contentView)))
+        XCTAssertTrue(sheet.defaultButtonCell?.controlView === cancel)
+        // The second selected item disappears before the user confirms the ordered batch.
+        try FileManager.default.removeItem(at: files[1])
+        confirmation.finish(withButtonIndex: 1)
+        let failed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "attachedSheet != nil"), object: window)
+        let reloaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "numberOfRows == 1"), object: table)
+        await fulfillment(of: [failed, reloaded], timeout: 3)
+        let error = try XCTUnwrap(window.attachedSheet?.windowController as? SZModalDialogController)
+        let errorView = try XCTUnwrap(error.window?.contentView)
+        let failedPath = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.0", in: errorView) as? NSTextField)
+        XCTAssertEqual(failedPath.stringValue, files[1].path)
+        error.finish(withButtonIndex: 0)
+        XCTAssertEqual(name(at: 0), files[0].lastPathComponent)
+        XCTAssertEqual(table.selectedRowIndexes, [0])
+        XCTAssertTrue(delete.isEnabled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files[2].path))
+        XCTAssertEqual(try Data(contentsOf: files[0]), Data(files[0].lastPathComponent.utf8))
+        XCTAssertEqual(try Data(contentsOf: unmanaged), Data(unmanaged.lastPathComponent.utf8))
+    }
+
     func testSheetRejectsReentrantFinishAndCompletesOnceWithFirstAcceptedAction() throws {
         let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
                               styleMask: .titled, backing: .buffered, defer: false)
@@ -1069,6 +1133,150 @@ final class ModalDialogControllerTests: XCTestCase {
         XCTAssertEqual(iconView.frame.height, 44, accuracy: 0.5)
     }
 
+    func testIdleBenchmarkWindowPresentsInitialControlsWithoutStartingWork() throws {
+        let controller = BenchmarkWindowController()
+        defer { controller.close() }
+        let window = try XCTUnwrap(controller.window)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertFalse(window.isRestorable)
+        let root = try XCTUnwrap(window.contentView)
+        for name in ["dictionary", "threads", "passes"] {
+            let popup = try XCTUnwrap(findView(withIdentifier: "benchmark.\(name)", in: root) as? NSPopUpButton)
+            XCTAssertGreaterThan(popup.numberOfItems, 0)
+            XCTAssertFalse(try XCTUnwrap(popup.titleOfSelectedItem).isEmpty)
+            if name == "passes" { XCTAssertEqual(popup.titleOfSelectedItem, "1") }
+        }
+        let memory = try XCTUnwrap(findView(withIdentifier: "benchmark.memoryLabel", in: root) as? NSTextField)
+        XCTAssertNotNil(memory.stringValue.range(of: #"^\d+ MB / \d+ MB$"#, options: .regularExpression))
+        let elapsed = try XCTUnwrap(findView(withIdentifier: "benchmark.elapsedLabel", in: root) as? NSTextField)
+        XCTAssertEqual(elapsed.stringValue, "0 s")
+        XCTAssertTrue(try XCTUnwrap(findButton(withIdentifier: "benchmark.restartButton", in: root)).isEnabled)
+        XCTAssertFalse(try XCTUnwrap(findButton(withIdentifier: "benchmark.stopButton", in: root)).isEnabled)
+    }
+
+    func testStandaloneAboutWindowClosesThroughItsCancelAction() throws {
+        try checkStandaloneClose {
+            szMakeAboutDialogController(metadata: AppBuildInfo.aboutMetadata(), licenseText: "License")
+        }
+    }
+
+    func testPropertiesAndDetailsDialogsAdaptWidthAndHeightAccuratelyAcrossPayloads() throws {
+        // 1. Short 1-row CRC-32 checksum table stays compact horizontally and vertically.
+        let crcDialog = szMakePropertiesDialogController(
+            title: "hashme.txt",
+            subtitle: "/tmp/hashme.txt",
+            icon: nil,
+            rows: [SZDetailRow(label: "CRC-32", value: "E982ED18", monospaced: true)],
+            copyText: "CRC-32: E982ED18",
+        )
+        let crcWindow = try XCTUnwrap(crcDialog.window)
+        defer { crcWindow.close() }
+        let crcRoot = try XCTUnwrap(crcWindow.contentView)
+        crcRoot.layoutSubtreeIfNeeded()
+        let crcValue = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.0", in: crcRoot) as? NSTextField)
+        XCTAssertLessThanOrEqual(crcWindow.frame.width, 460)
+        XCTAssertLessThanOrEqual(crcValue.frame.height, 22)
+
+        // 2. 64-hex-char SHA-256 checksum expands width so the hash stays on a single unbroken line.
+        let sha256Hex = String(repeating: "e3b0c442", count: 8)
+        let sha256Dialog = szMakePropertiesDialogController(
+            title: "release.tar.zst",
+            subtitle: "/tmp/release.tar.zst",
+            icon: nil,
+            rows: [SZDetailRow(label: "SHA-256", value: sha256Hex, monospaced: true)],
+            copyText: "SHA-256: \(sha256Hex)",
+        )
+        let sha256Window = try XCTUnwrap(sha256Dialog.window)
+        defer { sha256Window.close() }
+        let sha256Root = try XCTUnwrap(sha256Window.contentView)
+        sha256Root.layoutSubtreeIfNeeded()
+        let sha256Value = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.0", in: sha256Root) as? NSTextField)
+        XCTAssertGreaterThan(sha256Window.frame.width, crcWindow.frame.width + 120)
+        XCTAssertLessThanOrEqual(sha256Value.frame.height, 22)
+
+        // 3. 128-hex-char SHA-512 hits the width ceiling and wraps cleanly onto multiple aligned lines.
+        let sha512Hex = String(repeating: "cf83e135", count: 16)
+        let sha512Dialog = szMakePropertiesDialogController(
+            title: "release.tar.zst",
+            subtitle: "/tmp/release.tar.zst",
+            icon: nil,
+            rows: [SZDetailRow(label: "SHA-512", value: sha512Hex, monospaced: true)],
+            copyText: "SHA-512: \(sha512Hex)",
+        )
+        let sha512Window = try XCTUnwrap(sha512Dialog.window)
+        defer { sha512Window.close() }
+        let sha512Root = try XCTUnwrap(sha512Window.contentView)
+        sha512Root.layoutSubtreeIfNeeded()
+        let sha512Value = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.0", in: sha512Root) as? NSTextField)
+        XCTAssertLessThanOrEqual(sha512Window.frame.width, 680)
+        XCTAssertGreaterThan(sha512Value.frame.height, sha256Value.frame.height * 1.8)
+
+        // 4. Multi-line About license scroll view preserves full 300pt viewport height.
+        let licenseText = (1 ... 80)
+            .map { "Line \($0): GNU LGPL license notice for bundled 7-Zip archive core." }
+            .joined(separator: "\n")
+        let aboutModal = szMakeAboutDialogController(
+            metadata: AppBuildInfo.AboutMetadata(
+                appName: "ShichiZip",
+                version: "1.0",
+                bundleIdentifier: "ee.dawn.ShichiZip",
+                coreVersion: "7-Zip 26.00",
+                copyright: "ShichiZip",
+            ),
+            licenseText: licenseText,
+            detailsHeight: 300,
+            customIcon: NSImage(size: NSSize(width: 44, height: 44)),
+        )
+        let aboutWindow = try XCTUnwrap(aboutModal.window)
+        defer { aboutWindow.close() }
+        let aboutRoot = try XCTUnwrap(aboutWindow.contentView)
+        aboutRoot.layoutSubtreeIfNeeded()
+        let scrollView = try XCTUnwrap(findScrollView(in: aboutRoot))
+        let textView = try XCTUnwrap(scrollView.documentView as? NSTextView)
+        XCTAssertEqual(scrollView.frame.height, 300, accuracy: 1.0)
+        XCTAssertGreaterThan(textView.frame.height, 800)
+        XCTAssertEqual(textView.frame.width, scrollView.contentSize.width, accuracy: 2.0)
+
+        let oversizedAbout = szMakeAboutDialogController(metadata: AppBuildInfo.aboutMetadata(),
+                                                         licenseText: licenseText, detailsHeight: 1200)
+        let oversizedWindow = try XCTUnwrap(oversizedAbout.window)
+        defer { oversizedWindow.close() }
+        let oversizedRoot = try XCTUnwrap(oversizedWindow.contentView)
+        let viewport = try XCTUnwrap(findScrollView(in: oversizedRoot))
+        XCTAssertEqual(viewport.frame.height, 360, accuracy: 1.0)
+        XCTAssertEqual((viewport.documentView as? NSTextView)?.string, licenseText)
+    }
+
+    func testManyPropertiesScrollWithoutHidingCopyOrClippingLastValue() throws {
+        let rows = (0 ..< 40).map { index in
+            SZDetailRow(label: index == 0 ? String(repeating: "W", count: 40) : "K\(index)",
+                        value: "V\(index)", monospaced: true)
+        }
+        let controller = szMakePropertiesDialogController(title: "archive.7z", rows: rows, copyText: "V39", maxVisibleHeight: 200)
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let root = try XCTUnwrap(window.contentView)
+        root.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(findScrollView(in: root))
+        let document = try XCTUnwrap(scroll.documentView)
+        let key = try XCTUnwrap(findView(withIdentifier: "detailsWell.key.0", in: document))
+        let first = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.0", in: document))
+        let last = try XCTUnwrap(findView(withIdentifier: "detailsWell.value.39", in: document) as? NSTextField)
+        let copy = try XCTUnwrap(findButton(withIdentifier: "propertiesDialog.copy", in: root))
+        XCTAssertTrue(scroll.hasVerticalScroller)
+        XCTAssertEqual(scroll.frame.height, 200, accuracy: 1)
+        XCTAssertGreaterThan(document.frame.height, scroll.contentSize.height)
+        XCTAssertEqual(key.alignmentRect(forFrame: key.frame).width, 140, accuracy: 0.5)
+        XCTAssertEqual(first.convert(first.bounds, to: document).minX, last.convert(last.bounds, to: document).minX, accuracy: 1)
+        XCTAssertEqual(last.stringValue, rows.last?.value)
+        XCTAssertTrue(last.isSelectable)
+        last.scrollToVisible(last.bounds)
+        XCTAssertFalse(last.visibleRect.isEmpty)
+        XCTAssertFalse(copy.isDescendant(of: scroll))
+        XCTAssertTrue(copy.target === copy)
+        XCTAssertFalse(containsFooterSeparatorBox(in: root))
+    }
+
     func testLongPasswordEntryScrollsWithoutMovingInputAndActionsOffscreen() throws {
         for path in [String(repeating: "a", count: 4000), String(repeating: "a\n", count: 100)] {
             let request = SZOperationPasswordRequest(title: "archive.7z", message: nil, archivePath: "/tmp/archive.7z",
@@ -1195,6 +1403,117 @@ final class ModalDialogControllerTests: XCTestCase {
         XCTAssertEqual(errorRect.midY, showRect.midY, accuracy: 2.0)
     }
 
+    func testOperationSourceWellAlignsSummaryGridAndIndentedSingleLineItemTree() throws {
+        let longName = String(repeating: "very-long-archive-member-name-", count: 6) + ".tar.zst"
+        let sourceInfo = FileManagerOperationSourceInfo(
+            summaryRows: [
+                FileManagerCopyDialogSummaryRow(label: "Folders", value: "2  (0 bytes)"),
+                FileManagerCopyDialogSummaryRow(label: "Files", value: "6  (42 KB)"),
+            ],
+            location: "/tmp/fixtures/bundle.7z/docs",
+            isArchiveLocation: true,
+            previewItems: ["guides/", longName],
+            totalItemCount: 8,
+        )
+        let well = DialogLayout.makeOperationSourceWell(sourceInfo, minWidth: 440)
+        let controller = SZModalDialogController(
+            style: .form,
+            title: "Copy",
+            message: nil,
+            subtitleView: nil,
+            detailsView: well,
+            actions: [
+                SZDialogAction(title: "Cancel", roles: .cancel),
+                SZDialogAction(title: "Copy", roles: .default),
+            ],
+            accessoryView: nil,
+            footerAccessoryView: nil,
+            preferredFirstResponder: nil,
+        )
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let rootView = try XCTUnwrap(window.contentView)
+        rootView.layoutSubtreeIfNeeded()
+
+        let summaryVal0 = try XCTUnwrap(findView(withIdentifier: "sourceInfo.summary.value.0", in: rootView) as? NSTextField)
+        let summaryVal1 = try XCTUnwrap(findView(withIdentifier: "sourceInfo.summary.value.1", in: rootView) as? NSTextField)
+        let locationLabel = try XCTUnwrap(findView(withIdentifier: "sourceInfo.location", in: rootView) as? NSTextField)
+        let firstItemLabel = try XCTUnwrap(findView(withIdentifier: "sourceInfo.item.0", in: rootView) as? NSTextField)
+        let longItemLabel = try XCTUnwrap(findView(withIdentifier: "sourceInfo.item.1", in: rootView) as? NSTextField)
+        let moreLabel = try XCTUnwrap(findView(withIdentifier: "sourceInfo.more", in: rootView) as? NSTextField)
+
+        XCTAssertEqual(summaryVal0.stringValue, "2  (0 bytes)")
+        XCTAssertEqual(summaryVal1.stringValue, "6  (42 KB)")
+        XCTAssertEqual(firstItemLabel.stringValue, "guides/")
+        XCTAssertEqual(moreLabel.stringValue, "…")
+
+        // Indented preview items align directly beneath the location text, and long names stay single-line without blowing out sheet width.
+        let locRect = locationLabel.convert(locationLabel.bounds, to: rootView)
+        let itemRect = firstItemLabel.convert(firstItemLabel.bounds, to: rootView)
+        XCTAssertEqual(itemRect.minX, locRect.minX, accuracy: 1.0)
+        XCTAssertLessThan(longItemLabel.frame.height, 22.0)
+        XCTAssertLessThanOrEqual(window.frame.width, 620.0)
+        XCTAssertFalse(containsFooterSeparatorBox(in: rootView))
+    }
+
+    func testConfirmFileReplaceAlignsColumnsAndAboutDialogUsesBorderlessGrid() throws {
+        let replaceReq = SZOperationChoiceRequest(
+            style: .warning,
+            title: SZL10n.string("replace.confirmTitle"),
+            message: nil,
+            buttonTitles: ["Yes", "Yes to All", "No", "No to All", "Auto Rename", "Cancel"],
+            defaultButtonIndex: 0,
+            cancelButtonIndex: 5,
+            existingItem: SZFileComparisonItem(
+                path: "/Users/example/Desktop/Output/VeryLongExistingLibraryFileNameForAlignmentTest.dylib",
+                sizeText: "4.82 MB",
+                modifiedText: "2026-12-26 19:14:08",
+            ),
+            replacementItem: SZFileComparisonItem(
+                path: "short.dylib",
+                sizeText: "512 B",
+                modifiedText: "2026-12-28 00:42:51",
+            ),
+        )
+        let replaceModal = szMakeChoiceDialogController(for: replaceReq)
+        let replaceWindow = try XCTUnwrap(replaceModal.window)
+        defer { replaceWindow.close() }
+        let replaceRoot = try XCTUnwrap(replaceWindow.contentView)
+        replaceRoot.layoutSubtreeIfNeeded()
+
+        let modifiedTitle = SZL10n.colonLabel("column.modified")
+        let modifiedLabels = collectTextFields(in: replaceRoot).filter { $0.stringValue == modifiedTitle }
+        XCTAssertEqual(modifiedLabels.count, 2)
+        let topModMinX = modifiedLabels[0].convert(modifiedLabels[0].bounds, to: replaceRoot).minX
+        let bottomModMinX = modifiedLabels[1].convert(modifiedLabels[1].bounds, to: replaceRoot).minX
+        XCTAssertEqual(topModMinX, bottomModMinX, accuracy: 1.0)
+        XCTAssertFalse(containsFooterSeparatorBox(in: replaceRoot))
+
+        let metadata = AppBuildInfo.AboutMetadata(
+            appName: "ShichiZip",
+            version: "0.4.0 (540, 125cbbf)",
+            bundleIdentifier: "ee.dawn.ShichiZip",
+            coreVersion: "7-Zip 26.00",
+            copyright: "GitHub: idawnlight/ShichiZip, 7-Zip based.",
+        )
+        let aboutModal = szMakeAboutDialogController(
+            metadata: metadata,
+            licenseText: AppBuildInfo.bundled7ZipLicense() ?? "7-Zip license",
+            detailsHeight: 240,
+            customIcon: NSImage(size: NSSize(width: 44, height: 44)),
+        )
+        let aboutWindow = try XCTUnwrap(aboutModal.window)
+        defer { aboutWindow.close() }
+        let aboutRoot = try XCTUnwrap(aboutWindow.contentView)
+        aboutRoot.layoutSubtreeIfNeeded()
+
+        XCTAssertFalse(containsSeparatorBox(in: aboutRoot))
+        let fieldValues = Set(collectTextFields(in: aboutRoot).map(\.stringValue))
+        XCTAssertTrue(fieldValues.contains("0.4.0 (540, 125cbbf)"))
+        XCTAssertTrue(fieldValues.contains("ee.dawn.ShichiZip"))
+        XCTAssertTrue(fieldValues.contains("7-Zip 26.00"))
+    }
+
     private func detailWells(in view: NSView) -> [SZDetailsWellView] {
         var wells = [SZDetailsWellView]()
         if let well = view as? SZDetailsWellView { wells.append(well) }
@@ -1272,4 +1591,15 @@ final class ModalDialogControllerTests: XCTestCase {
         }
         return nil
     }
+}
+
+private final class TemporaryFilesFixtureManager: FileManager {
+    private let directory: URL
+
+    init(directory: URL) {
+        self.directory = directory
+        super.init()
+    }
+
+    override var temporaryDirectory: URL { directory }
 }

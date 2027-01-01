@@ -23,7 +23,7 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
             case .folders:
                 SZL10n.string("column.folders")
             case .item:
-                "Item"
+                SZL10n.string("app.deleteTempFiles.columnItem")
             }
         }
 
@@ -61,38 +61,44 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
         }
     }
 
-    private struct DirectorySummary {
-        let totalSize: Int64
-        let fileCount: Int
-        let folderCount: Int
-        let previewName: String?
+    private struct Sort: Sendable {
+        let column: Column
+        let ascending: Bool
+
+        var usesSummary: Bool {
+            switch column {
+            case .files, .folders, .size, .item: true
+            case .name, .modified: false
+            }
+        }
     }
 
-    private struct BrowserItem {
+    private struct DirectorySummary: Sendable {
+        var totalSize: Int64? = 0
+        var fileCount = 0
+        var folderCount = 0
+        var previewName: String?
+    }
+
+    private struct BrowserItem: Sendable {
         let url: URL
         let name: String
-        let isDirectory: Bool
-        let isSymbolicLink: Bool
+        let type: URLFileResourceType?
         let modifiedDate: Date?
-        let size: Int64
-        let fileCount: Int?
-        let folderCount: Int?
-        let previewName: String?
+        let fileSize: Int64?
+        var summary: DirectorySummary?
+
+        var isDirectory: Bool { type == .directory }
+        var size: Int64? { isDirectory ? summary?.totalSize : fileSize }
     }
 
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .medium
-        return formatter
-    }()
-
-    private let fileManager: FileManager
     private let tempRoot: URL
+    private let iconProvider = FileManagerPaneIconProvider(iconSize: NSSize(width: 16, height: 16))
 
     private var currentDirectory: URL
     private var items: [BrowserItem] = []
     private var loadGeneration = 0
+    private var loadTask: Task<Void, Never>?
     private var isLoading = false
     private var isDeleting = false
 
@@ -104,7 +110,6 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
     private var tableView: NSTableView!
 
     init(fileManager: FileManager = .default) {
-        self.fileManager = fileManager
         tempRoot = FileManagerTemporaryDirectorySupport.rootDirectory(fileManager: fileManager)
         currentDirectory = tempRoot
 
@@ -113,7 +118,7 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
                               backing: .buffered,
                               defer: false)
         if SZSharedUserDefaults.isTesting { window.isRestorable = false }
-        window.title = SZL10n.string("app.deleteTempFiles.title")
+        window.title = SZL10n.strippingTrailingEllipsis(SZL10n.string("tools.deleteTempFiles"))
         window.minSize = NSSize(width: 700, height: 380)
         window.center()
 
@@ -131,7 +136,22 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
         window?.makeFirstResponder(tableView)
-        reloadContents()
+        if isDeleting {
+            updateControls()
+        } else {
+            reloadContents()
+        }
+    }
+
+    func windowWillClose(_: Notification) {
+        cancelLoading()
+    }
+
+    private func cancelLoading() {
+        loadTask?.cancel()
+        loadTask = nil
+        loadGeneration &+= 1
+        isLoading = false
     }
 
     private var isBusy: Bool {
@@ -172,7 +192,7 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
         pathRow.alignment = .centerY
         pathRow.spacing = 8
 
-        let pathLabel = NSTextField(labelWithString: SZL10n.string("app.deleteTempFiles.folder"))
+        let pathLabel = NSTextField(labelWithString: SZL10n.colonLabel("column.folder"))
         pathLabel.font = .systemFont(ofSize: 12, weight: .medium)
         pathRow.addArrangedSubview(pathLabel)
 
@@ -239,81 +259,123 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
     }
 
     private func updateControls() {
-        let atRoot = currentDirectory.standardizedFileURL.path == tempRoot.path
-        deleteButton.isEnabled = !isBusy && !selectedItems().isEmpty
+        let atRoot = currentDirectory.path == tempRoot.path
+        deleteButton.isEnabled = !isBusy && !tableView.selectedRowIndexes.isEmpty
         refreshButton.isEnabled = !isBusy
         parentButton.isEnabled = !isBusy && !atRoot
         pathField.stringValue = currentDirectory.path
 
         if isLoading {
-            statusLabel.stringValue = SZL10n.string("app.deleteTempFiles.loading")
+            statusLabel.stringValue = SZL10n.string("progress.scanning")
         } else if isDeleting {
-            statusLabel.stringValue = SZL10n.string("app.deleteTempFiles.deleting")
+            statusLabel.stringValue = SZL10n.string("delete.deleting")
         } else {
             let itemLabel = items.count == 1 ? SZL10n.string("app.deleteTempFiles.item") : SZL10n.string("app.deleteTempFiles.items")
             statusLabel.stringValue = "\(items.count) \(itemLabel)"
         }
     }
 
-    private func reloadContents(selectingNames namesToSelect: Set<String> = []) {
-        if !FileManagerTemporaryDirectorySupport.isInsideRoot(currentDirectory, fileManager: fileManager) {
-            currentDirectory = tempRoot
-        }
-
-        let directory = currentDirectory
-        loadGeneration += 1
+    private func reloadContents(existingItems: [BrowserItem]? = nil) {
+        cancelLoading()
         let generation = loadGeneration
-        isLoading = true
+        let order = tableView.sortDescriptors.compactMap { descriptor -> Sort? in
+            guard let key = descriptor.key, let column = Column(rawValue: key) else { return nil }
+            return Sort(column: column, ascending: descriptor.ascending)
+        }
+        isLoading = existingItems == nil
         updateControls()
 
-        DispatchQueue.global(qos: .userInitiated).async { [tempRoot] in
+        loadTask = Task.detached(priority: .userInitiated) { [weak self, currentDirectory, tempRoot] in
             let fileManager = FileManager()
-            let result: Result<[BrowserItem], Error>
+            let directory = FileManagerTemporaryDirectorySupport.isInsideRoot(currentDirectory, root: tempRoot)
+                ? currentDirectory : tempRoot
+            var rows: [BrowserItem]
             do {
-                let loadedItems = try Self.loadItems(in: directory,
-                                                     tempRoot: tempRoot,
-                                                     fileManager: fileManager)
-                result = .success(loadedItems)
-            } catch {
-                result = .failure(error)
-            }
-
-            DispatchQueue.main.async { [weak self = self] in
-                guard let self, generation == loadGeneration else { return }
-                isLoading = false
-
-                switch result {
-                case let .success(loadedItems):
-                    items = sortedItems(loadedItems)
-                    tableView.reloadData()
-                    restoreSelection(names: namesToSelect)
-                case let .failure(error):
-                    let nsError = error as NSError
-                    if directory.path != self.tempRoot.path,
-                       nsError.domain == NSCocoaErrorDomain,
-                       nsError.code == CocoaError.fileReadNoSuchFile.rawValue
-                    {
-                        currentDirectory = self.tempRoot
-                        reloadContents()
-                        return
-                    }
-                    items.removeAll()
-                    tableView.reloadData()
-                    szPresentError(error, for: window)
+                if let existingItems, directory == currentDirectory {
+                    rows = existingItems
+                } else {
+                    rows = try Self.loadItems(in: directory, tempRoot: tempRoot, fileManager: fileManager)
                 }
+            } catch {
+                await self?.loadFailed(error, directory: directory, generation: generation)
+                return
+            }
+            guard !Task.isCancelled else { return }
+            Self.sort(&rows, by: order)
+            await self?.display(rows, directory: directory, generation: generation)
 
-                updateControls()
+            // Sorting or navigating starts another generation, so row indexes remain stable
+            // while these summaries are in flight. Publish the first one without waiting for a batch.
+            let needsResort = order.contains(where: \.usesSummary)
+            var batch: [Int: DirectorySummary] = [:]
+            var published = false
+            for index in rows.indices where rows[index].isDirectory && rows[index].summary == nil {
+                guard !Task.isCancelled, self != nil else { return }
+                guard let summary = Self.summarizeDirectory(at: rows[index].url, fileManager: fileManager) else { continue }
+                // Mutate the worker's snapshot first so the initial array copy stays off MainActor.
+                rows[index].summary = summary
+                batch[index] = summary
+                if !published || batch.count == 8 {
+                    await self?.displaySummaries(batch, generation: generation)
+                    batch.removeAll(keepingCapacity: true)
+                    published = true
+                }
+            }
+            guard !Task.isCancelled else { return }
+            if needsResort, published {
+                Self.sort(&rows, by: order)
+                await self?.display(rows, directory: directory, generation: generation)
+            } else if !batch.isEmpty {
+                await self?.displaySummaries(batch, generation: generation)
             }
         }
     }
 
-    private func restoreSelection(names: Set<String>) {
-        guard !names.isEmpty else {
+    private func display(_ rows: [BrowserItem], directory: URL, generation: Int) {
+        guard generation == loadGeneration, !Task.isCancelled else { return }
+        // A user can change the selection while a sort or refresh is in flight. Match only
+        // the current URLs, never row indexes or same-named children of another directory.
+        let selectedURLs = Set(selectedItems().lazy.map(\.url))
+        currentDirectory = directory
+        isLoading = false
+        items = rows
+        tableView.reloadData()
+        restoreSelection(urls: selectedURLs)
+        updateControls()
+    }
+
+    private func displaySummaries(_ batch: [Int: DirectorySummary], generation: Int) {
+        guard generation == loadGeneration, !Task.isCancelled else { return }
+        for (row, summary) in batch { items[row].summary = summary }
+        let tableColumns = tableView.tableColumns
+        let columns = IndexSet(tableColumns.indices.lazy.filter { index in
+            let id = tableColumns[index].identifier.rawValue
+            return id != Column.name.rawValue && id != Column.modified.rawValue
+        })
+        tableView.reloadData(forRowIndexes: IndexSet(batch.keys), columnIndexes: columns)
+    }
+
+    private func loadFailed(_ error: Error, directory: URL, generation: Int) {
+        guard generation == loadGeneration, !Task.isCancelled else { return }
+        if directory.path != tempRoot.path, (error as? CocoaError)?.code == .fileReadNoSuchFile {
+            currentDirectory = tempRoot
+            reloadContents()
+            return
+        }
+        isLoading = false
+        items.removeAll()
+        tableView.reloadData()
+        updateControls()
+        szPresentError(error, for: window)
+    }
+
+    private func restoreSelection(urls: Set<URL>) {
+        guard !urls.isEmpty else {
             tableView.deselectAll(nil)
             return
         }
 
-        let selection = IndexSet(items.enumerated().compactMap { names.contains($0.element.name) ? $0.offset : nil })
+        let selection = IndexSet(items.indices.lazy.filter { urls.contains(self.items[$0].url) })
         guard !selection.isEmpty else {
             tableView.deselectAll(nil)
             return
@@ -329,83 +391,60 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
                                               tempRoot: URL,
                                               fileManager: FileManager) throws -> [BrowserItem]
     {
-        let resourceKeys: Set<URLResourceKey> = [.isDirectoryKey,
-                                                 .isSymbolicLinkKey,
-                                                 .contentModificationDateKey,
-                                                 .fileSizeKey]
+        let resourceKeys: Set<URLResourceKey> = [.fileResourceTypeKey, .contentModificationDateKey, .fileSizeKey]
         let contents = try fileManager.contentsOfDirectory(at: directory,
-                                                           includingPropertiesForKeys: Array(resourceKeys),
-                                                           options: [])
-        let filteredContents: [URL] = if directory.standardizedFileURL.path == tempRoot.path {
-            contents.filter(FileManagerTemporaryDirectorySupport.isManagedRootItem)
-        } else {
-            contents
+                                                           includingPropertiesForKeys: Array(resourceKeys))
+        let atRoot = directory.path == tempRoot.path
+        var loaded: [BrowserItem] = []
+        if !atRoot { loaded.reserveCapacity(contents.count) }
+        for url in contents {
+            try Task.checkCancellation()
+            if atRoot, !FileManagerTemporaryDirectorySupport.isManagedRootItem(url) { continue }
+            let values = try? url.resourceValues(forKeys: resourceKeys)
+            // Enumeration can return /private/var for /var. Keep the displayed root spelling
+            // even if this child vanishes before a refresh or a confirmed removal.
+            let name = url.lastPathComponent
+            let child = directory.appending(component: name, directoryHint: url.hasDirectoryPath ? .isDirectory : .notDirectory)
+            loaded.append(BrowserItem(url: child,
+                                      name: name,
+                                      type: values?.fileResourceType,
+                                      modifiedDate: values?.contentModificationDate,
+                                      fileSize: values?.fileSize.map(Int64.init)))
         }
-
-        return try filteredContents.map { try makeBrowserItem(for: $0, fileManager: fileManager) }
-    }
-
-    private nonisolated static func makeBrowserItem(for url: URL,
-                                                    fileManager: FileManager) throws -> BrowserItem
-    {
-        let values = try url.resourceValues(forKeys: [.isDirectoryKey,
-                                                      .isSymbolicLinkKey,
-                                                      .contentModificationDateKey,
-                                                      .fileSizeKey])
-        let isDirectory = values.isDirectory ?? false
-        let isSymbolicLink = values.isSymbolicLink ?? false
-
-        let summary: DirectorySummary? = if isDirectory, !isSymbolicLink {
-            summarizeDirectory(at: url, fileManager: fileManager)
-        } else {
-            nil
-        }
-
-        return BrowserItem(url: url,
-                           name: url.lastPathComponent,
-                           isDirectory: isDirectory,
-                           isSymbolicLink: isSymbolicLink,
-                           modifiedDate: values.contentModificationDate,
-                           size: summary?.totalSize ?? Int64(values.fileSize ?? 0),
-                           fileCount: summary?.fileCount,
-                           folderCount: summary?.folderCount,
-                           previewName: summary?.previewName)
+        return loaded
     }
 
     private nonisolated static func summarizeDirectory(at url: URL,
-                                                       fileManager: FileManager) -> DirectorySummary
+                                                       fileManager: FileManager) -> DirectorySummary?
     {
-        let childKeys: Set<URLResourceKey> = [.isDirectoryKey, .fileSizeKey]
+        let childKeys: Set<URLResourceKey> = [.fileResourceTypeKey, .fileSizeKey]
+        var failed = false
         guard let enumerator = fileManager.enumerator(at: url,
                                                       includingPropertiesForKeys: Array(childKeys),
-                                                      options: [.skipsPackageDescendants])
-        else {
-            return DirectorySummary(totalSize: 0, fileCount: 0, folderCount: 0, previewName: nil)
-        }
+                                                      options: [.skipsPackageDescendants],
+                                                      errorHandler: { _, _ in
+                                                          failed = true
+                                                          return false
+                                                      }) else { return nil }
 
-        var totalSize: Int64 = 0
-        var fileCount = 0
-        var folderCount = 0
-        var previewName: String?
-
+        var summary = DirectorySummary()
         for case let childURL as URL in enumerator {
-            if previewName == nil {
-                previewName = childURL.lastPathComponent
+            guard !Task.isCancelled, let values = try? childURL.resourceValues(forKeys: childKeys),
+                  let type = values.fileResourceType, type != .unknown else { return nil }
+            if summary.previewName == nil { summary.previewName = childURL.lastPathComponent }
+            if type == .directory {
+                summary.folderCount += 1
+                continue
             }
-
-            let values = try? childURL.resourceValues(forKeys: childKeys)
-            if values?.isDirectory == true {
-                folderCount += 1
-            } else {
-                fileCount += 1
-                totalSize += Int64(values?.fileSize ?? 0)
+            summary.fileCount += 1
+            guard let size = values.fileSize, size >= 0, let total = summary.totalSize else {
+                summary.totalSize = nil
+                continue
             }
+            let (sum, overflow) = total.addingReportingOverflow(Int64(size))
+            summary.totalSize = overflow ? nil : sum
         }
-
-        return DirectorySummary(totalSize: totalSize,
-                                fileCount: fileCount,
-                                folderCount: folderCount,
-                                previewName: previewName)
+        return failed ? nil : summary
     }
 
     private func selectedItems() -> [BrowserItem] {
@@ -415,15 +454,14 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
         }
     }
 
-    private func sortedItems(_ unsortedItems: [BrowserItem]) -> [BrowserItem] {
-        let descriptors = tableView.sortDescriptors
-        return unsortedItems.sorted { lhs, rhs in
+    private nonisolated static func sort(_ items: inout [BrowserItem], by descriptors: [Sort]) {
+        items.sort { lhs, rhs in
             if lhs.isDirectory != rhs.isDirectory {
                 return lhs.isDirectory && !rhs.isDirectory
             }
 
             for descriptor in descriptors {
-                let comparison = compare(lhs, rhs, key: descriptor.key ?? Column.name.rawValue)
+                let comparison = compare(lhs, rhs, by: descriptor.column)
                 if comparison != .orderedSame {
                     return descriptor.ascending ? comparison == .orderedAscending : comparison == .orderedDescending
                 }
@@ -433,44 +471,24 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
         }
     }
 
-    private func compare(_ lhs: BrowserItem,
-                         _ rhs: BrowserItem,
-                         key: String) -> ComparisonResult
+    private nonisolated static func compare(_ lhs: BrowserItem, _ rhs: BrowserItem,
+                                            by column: Column) -> ComparisonResult
     {
-        switch key {
-        case Column.modified.rawValue:
-            switch (lhs.modifiedDate, rhs.modifiedDate) {
-            case let (left?, right?):
-                return left.compare(right)
-            case (.some, .none):
-                return .orderedDescending
-            case (.none, .some):
-                return .orderedAscending
-            case (.none, .none):
-                return .orderedSame
+        func compare<T: Comparable>(_ a: T?, _ b: T?) -> ComparisonResult {
+            switch (a, b) {
+            case let (a?, b?): a == b ? .orderedSame : (a < b ? .orderedAscending : .orderedDescending)
+            case (.some, .none): .orderedDescending
+            case (.none, .some): .orderedAscending
+            case (.none, .none): .orderedSame
             }
-
-        case Column.size.rawValue:
-            return lhs.size == rhs.size ? .orderedSame : (lhs.size < rhs.size ? .orderedAscending : .orderedDescending)
-
-        case Column.files.rawValue:
-            let left = lhs.fileCount ?? -1
-            let right = rhs.fileCount ?? -1
-            return left == right ? .orderedSame : (left < right ? .orderedAscending : .orderedDescending)
-
-        case Column.folders.rawValue:
-            let left = lhs.folderCount ?? -1
-            let right = rhs.folderCount ?? -1
-            return left == right ? .orderedSame : (left < right ? .orderedAscending : .orderedDescending)
-
-        case Column.item.rawValue:
-            return (lhs.previewName ?? "").localizedStandardCompare(rhs.previewName ?? "")
-
-        case Column.name.rawValue:
-            fallthrough
-
-        default:
-            return lhs.name.localizedStandardCompare(rhs.name)
+        }
+        return switch column {
+        case .modified: compare(lhs.modifiedDate, rhs.modifiedDate)
+        case .size: compare(lhs.size, rhs.size)
+        case .files: compare(lhs.summary?.fileCount, rhs.summary?.fileCount)
+        case .folders: compare(lhs.summary?.folderCount, rhs.summary?.folderCount)
+        case .item: (lhs.summary?.previewName ?? "").localizedStandardCompare(rhs.summary?.previewName ?? "")
+        case .name: lhs.name.localizedStandardCompare(rhs.name)
         }
     }
 
@@ -482,39 +500,38 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
             return item.name
         case .modified:
             guard let modifiedDate = item.modifiedDate else { return "" }
-            return Self.dateFormatter.string(from: modifiedDate)
+            return modifiedDate.formatted(date: .abbreviated, time: .standard)
         case .size:
-            guard item.size > 0 else { return "" }
-            return ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file)
+            guard let size = item.size, size > 0 else { return "" }
+            return DialogLayout.formatFileBytes(size)
         case .files:
-            guard let fileCount = item.fileCount, fileCount > 0 else { return "" }
+            guard let fileCount = item.summary?.fileCount, fileCount > 0 else { return "" }
             return "\(fileCount)"
         case .folders:
-            guard let folderCount = item.folderCount, folderCount > 0 else { return "" }
+            guard let folderCount = item.summary?.folderCount, folderCount > 0 else { return "" }
             return "\(folderCount)"
         case .item:
-            return item.previewName ?? ""
+            return item.summary?.previewName ?? ""
         }
     }
 
     @objc private func refreshContents(_: Any?) {
-        reloadContents(selectingNames: Set(selectedItems().map(\.name)))
+        reloadContents()
     }
 
     @objc private func openParentFolder(_: Any?) {
         guard currentDirectory.path != tempRoot.path else { return }
-        let parent = currentDirectory.deletingLastPathComponent().standardizedFileURL
-        currentDirectory = FileManagerTemporaryDirectorySupport.isInsideRoot(parent, fileManager: fileManager) ? parent : tempRoot
+        currentDirectory.deleteLastPathComponent()
         reloadContents()
     }
 
     @objc private func doubleClickRow(_: Any?) {
         let row = tableView.clickedRow
-        guard items.indices.contains(row) else { return }
+        guard !isBusy, items.indices.contains(row) else { return }
 
         let item = items[row]
-        if item.isDirectory, !item.isSymbolicLink {
-            currentDirectory = item.url.standardizedFileURL
+        if item.isDirectory {
+            currentDirectory = item.url
             reloadContents()
             return
         }
@@ -523,26 +540,39 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
     }
 
     @objc private func deleteSelection(_: Any?) {
+        guard !isBusy else { return }
         let selectedItems = selectedItems()
         guard !selectedItems.isEmpty,
               let window else { return }
 
         let message: String
-        if selectedItems.count == 1, let item = selectedItems.first {
+        let detailRows: [SZDetailRow]
+        if selectedItems.count == 1, let item = selectedItems.first, item.type != nil, item.type != .unknown {
             message = item.isDirectory
-                ? SZL10n.string("app.deleteTempFiles.deleteContents", item.name)
-                : SZL10n.string("app.deleteTempFiles.deleteFile", item.name)
+                ? SZL10n.upstream("delete.askFolder", item.name)
+                : SZL10n.upstream("delete.askFile", item.name)
+            detailRows = []
         } else {
-            let preview = selectedItems.prefix(5).map(\.name).joined(separator: "\n")
-            let suffix = selectedItems.count > 5 ? "\n…" : ""
-            message = SZL10n.string("app.deleteTempFiles.deleteMultiple", selectedItems.count) + "\n\n\(preview)\(suffix)"
+            message = SZL10n.upstream("delete.askMultiple", selectedItems.count)
+            let names = selectedItems.prefix(5).map { item in
+                item.isDirectory && !item.name.hasSuffix("/") ? "\(item.name)/" : item.name
+            }
+            let preview = FileManagerItemPresentation.previewItemListValue(names: names,
+                                                                           totalCount: selectedItems.count)
+            detailRows = [
+                SZDetailRow(label: SZL10n.string("app.dialog.itemsLabel"),
+                            value: preview,
+                            monospaced: true),
+            ]
         }
 
         szBeginConfirmation(on: window,
-                            title: SZL10n.string("app.deleteTempFiles.title"),
+                            title: window.title,
                             message: message,
                             confirmTitle: SZL10n.string("toolbar.delete"),
-                            style: .warning)
+                            style: .warning,
+                            isDestructive: true,
+                            detailRows: detailRows)
         { [weak self] confirmed in
             guard confirmed else { return }
             self?.performDelete(items: selectedItems)
@@ -550,36 +580,34 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
     }
 
     private func performDelete(items itemsToDelete: [BrowserItem]) {
+        cancelLoading()
         isDeleting = true
         updateControls()
 
         let urls = itemsToDelete.map(\.url)
-        DispatchQueue.global(qos: .userInitiated).async {
+        // Independent of the cancellable browsing task: closing the window must
+        // not abandon a deletion that has already been confirmed.
+        Task.detached(priority: .userInitiated) { [weak self, tempRoot] in
             let fileManager = FileManager()
-            let result: Result<Void, Error>
-            do {
+            let result = Result {
                 for url in urls {
-                    guard FileManagerTemporaryDirectorySupport.isInsideRoot(url, fileManager: fileManager) else {
+                    guard FileManagerTemporaryDirectorySupport.isInsideRoot(url, root: tempRoot) else {
                         continue
                     }
                     try fileManager.removeItem(at: url)
                 }
-                result = .success(())
-            } catch {
-                result = .failure(error)
             }
+            await self?.didDelete(result)
+        }
+    }
 
-            DispatchQueue.main.async { [weak self = self] in
-                guard let self else { return }
-                isDeleting = false
-                switch result {
-                case .success:
-                    reloadContents()
-                case let .failure(error):
-                    updateControls()
-                    szPresentError(error, for: window)
-                }
-            }
+    private func didDelete(_ result: Result<Void, Error>) {
+        isDeleting = false
+        guard window?.isVisible == true else { return }
+        // A failure partway through a batch does not undo earlier removals.
+        reloadContents()
+        if case let .failure(error) = result {
+            szPresentError(error, for: window)
         }
     }
 
@@ -591,11 +619,11 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
         updateControls()
     }
 
-    func tableView(_ tableView: NSTableView,
+    func tableView(_: NSTableView,
                    sortDescriptorsDidChange _: [NSSortDescriptor])
     {
-        items = sortedItems(items)
-        tableView.reloadData()
+        guard !isDeleting, isLoading || !items.isEmpty else { return }
+        reloadContents(existingItems: isLoading ? nil : items)
     }
 
     func tableView(_ tableView: NSTableView,
@@ -618,9 +646,8 @@ final class DeleteTemporaryFilesWindowController: NSWindowController, NSWindowDe
         cell.textField?.alignment = column.alignment
 
         if column == .name {
-            let image = NSWorkspace.shared.icon(forFile: item.url.path)
-            image.size = NSSize(width: 16, height: 16)
-            cell.imageView?.image = image
+            cell.imageView?.image = iconProvider.image(for: .filesystem(isDirectory: item.isDirectory, iconPath: item.url.path),
+                                                       showsRealFileIcons: true)
         } else {
             cell.imageView?.image = nil
         }

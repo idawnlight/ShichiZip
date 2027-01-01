@@ -1,6 +1,14 @@
 import Foundation
 
 enum AppBuildInfo {
+    struct AboutMetadata: Sendable {
+        let appName: String
+        let version: String?
+        let bundleIdentifier: String?
+        let coreVersion: String
+        let copyright: String?
+    }
+
     private static let gitShortHashKey = "ShichiZipGitShortHash"
     private static let licenseResourceName = "7zip-license"
     private static let archiveCoreNameKey = "ShichiZipArchiveCoreName"
@@ -46,27 +54,16 @@ enum AppBuildInfo {
         }
     }
 
-    static func aboutSummary(bundle: Bundle = .main) -> String {
-        let appName = appDisplayName(bundle: bundle)
-        let archiveCoreName = archiveCoreName(bundle: bundle)
-        let bundleIdentifier = bundle.bundleIdentifier ?? ""
-        let copyright = infoString("NSHumanReadableCopyright", bundle: bundle)
-
-        var lines: [String] = []
-        if let version = displayVersion(bundle: bundle) {
-            lines.append("\(appName) \(version)")
-        } else {
-            lines.append(appName)
-        }
-        if !bundleIdentifier.isEmpty {
-            lines.append(bundleIdentifier)
-        }
-        lines.append("\(archiveCoreName) core \(SZArchive.sevenZipVersionString())")
-        if let copyright, !copyright.isEmpty {
-            lines.append(copyright)
-        }
-        lines.append("Included \(archiveCoreName) license information follows.")
-        return lines.joined(separator: "\n")
+    static func aboutMetadata(bundle: Bundle = .main) -> AboutMetadata {
+        let coreName = archiveCoreName(bundle: bundle)
+        let rawBundleId = bundle.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return AboutMetadata(
+            appName: appDisplayName(bundle: bundle),
+            version: displayVersion(bundle: bundle),
+            bundleIdentifier: (rawBundleId?.isEmpty == false) ? rawBundleId : nil,
+            coreVersion: "\(coreName) \(SZArchive.sevenZipVersionString())",
+            copyright: infoString("NSHumanReadableCopyright", bundle: bundle),
+        )
     }
 
     static func missingLicenseMessage(bundle: Bundle = .main) -> String {

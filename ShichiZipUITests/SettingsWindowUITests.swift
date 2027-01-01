@@ -1,7 +1,16 @@
 import XCTest
 
 final class SettingsWindowUITests: ShichiZipUITestCase {
-    func testSwiftUISettingsNavigationAndRPMFileTypeSearch() {
+    override var launchesInSetUp: Bool { false }
+
+    func testSettingsTemporaryFilesAndBenchmark() throws {
+        try launch()
+        step("Options navigation, resize and RPM search", checkOptions)
+        step("Inspect only the private temporary root", checkTemporaryFilesWindow)
+        step("Benchmark: auto-start, stop, restart and close while running", checkBenchmark)
+    }
+
+    private func checkOptions() {
         openSettings()
 
         let window = app.windows.firstMatch
@@ -64,6 +73,41 @@ final class SettingsWindowUITests: ShichiZipUITestCase {
         )
 
         app.typeKey("w", modifierFlags: .command)
+        waitForRemoval(settingsNavigation("extensions"))
+        XCTAssertTrue(leftPaneTable.isHittable)
+    }
+
+    private func checkTemporaryFilesWindow() {
+        // Open via Tools menu
+        app.menuBars.menuBarItems["Tools"].click()
+        app.menuBars.menuBarItems["Tools"].menus.menuItems["Delete Temporary Files…"].click()
+
+        // The window should appear with its table and controls
+        let table = app.tables.matching(identifier: "deleteTempFiles.tableView").firstMatch
+        XCTAssertTrue(table.waitForExistence(timeout: 10),
+                      "Delete Temporary Files table should appear")
+
+        // The path field is a non-editable NSTextField, which XCUI may
+        // expose as either a textField or staticText depending on its state.
+        let pathField = app.descendants(matching: .any)
+            .matching(identifier: "deleteTempFiles.pathField").firstMatch
+        XCTAssertTrue(pathField.waitForExistence(timeout: 5), "Path field should exist")
+
+        let statusLabel = app.staticTexts.matching(identifier: "deleteTempFiles.statusLabel").firstMatch
+        XCTAssertTrue(statusLabel.exists, "Status label should exist")
+
+        let deleteButton = app.buttons.matching(identifier: "deleteTempFiles.deleteButton").firstMatch
+        XCTAssertTrue(deleteButton.exists, "Delete button should exist")
+
+        let refreshButton = app.buttons.matching(identifier: "deleteTempFiles.refreshButton").firstMatch
+        XCTAssertTrue(refreshButton.exists, "Refresh button should exist")
+
+        let expectedDirectory = app.launchEnvironment["SHICHIZIP_UI_TEST_DIRECTORY"].map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+        XCTAssertNotNil(expectedDirectory)
+        XCTAssertEqual(pathField.value as? String, expectedDirectory)
+        app.typeKey("w", modifierFlags: .command)
+        waitForRemoval(table)
+        XCTAssertTrue(leftPaneTable.isHittable)
     }
 }
 
@@ -71,7 +115,7 @@ private extension SettingsWindowUITests {
     func openSettings() {
         XCTAssertTrue(fileManagerWindow.waitForExistence(timeout: 10))
         app.menuBars.menuBarItems["Tools"].click()
-        app.menuBars.menuBarItems["Tools"].menus.menuItems.firstMatch.click()
+        app.menuBars.menuBarItems["Tools"].menus.menuItems["Options"].click()
         XCTAssertTrue(settingsNavigation("general").waitForExistence(timeout: 10))
     }
 

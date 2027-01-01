@@ -35,17 +35,18 @@ final class HashUITests: ShichiZipUITestCase {
         crc32Item.click()
 
         // The details dialog should appear with the hash result
-        let okButton = app.buttons.matching(identifier: "modal.button.0").firstMatch
+        let dialog = fileManagerWindow.sheets.containing(.button, identifier: "propertiesDialog.copy").firstMatch
+        let okButton = dialog.buttons["modal.button.0"]
         XCTAssertTrue(okButton.waitForExistence(timeout: 15),
                       "Hash result dialog should appear with an OK button")
 
         // Verify the dialog contains the expected CRC-32 value
         let expectedCRC = "E982ED18"
-        let textView = app.textViews.firstMatch
-        XCTAssertTrue(textView.waitForExistence(timeout: 5), "Result text view should exist")
-        let text = textView.value as? String ?? ""
-        XCTAssertTrue(text.contains(expectedCRC),
-                      "Dialog should contain CRC-32 result \(expectedCRC), got: \(text)")
+        let valueText = dialog.staticTexts["detailsWell.value.0"]
+        XCTAssertTrue(valueText.waitForExistence(timeout: 5), "Checksum value row should exist")
+        let renderedText = (valueText.value as? String) ?? valueText.label
+        XCTAssertTrue(renderedText.contains(expectedCRC),
+                      "Dialog should contain CRC-32 result \(expectedCRC), got: \(renderedText)")
 
         okButton.click()
         XCTAssertTrue(app.state == .runningForeground)

@@ -357,6 +357,7 @@ class BenchmarkWindowController: NSWindowController, NSWindowDelegate {
         let elapsedRow = NSStackView()
         elapsedRow.spacing = 4
         elapsedL = metricField("0 s")
+        elapsedL.setAccessibilityIdentifier("benchmark.elapsedLabel")
         elapsedRow.addArrangedSubview(label(SZL10n.string("progress.elapsedTime")))
         elapsedRow.addArrangedSubview(elapsedL)
 
@@ -537,12 +538,14 @@ class BenchmarkWindowController: NSWindowController, NSWindowDelegate {
 
     private func startElapsedTimer() {
         elapsedTimer?.invalidate()
-        elapsedTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let startTime = self.startTime else { return }
                 self.elapsedL.stringValue = "\(Int(Date().timeIntervalSince(startTime))) s"
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        elapsedTimer = timer
     }
 
     private func finishBenchmark(success: Bool, errorMessage: String?) {

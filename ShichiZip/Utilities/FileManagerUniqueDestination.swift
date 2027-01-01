@@ -3,10 +3,7 @@ import Foundation
 extension FileManager {
     private static let szUniqueDestinationSuffixLimit = 9999
 
-    func szUniqueDestinationURL(for desiredURL: URL,
-                                isDirectory: Bool,
-                                failureDescription: String = "A unique destination could not be created.") throws -> URL
-    {
+    func szUniqueDestinationURL(for desiredURL: URL, isDirectory: Bool) throws -> URL {
         let standardizedDesiredURL = desiredURL.standardizedFileURL
         guard fileExists(atPath: standardizedDesiredURL.path) else {
             return standardizedDesiredURL
@@ -29,11 +26,6 @@ extension FileManager {
             }
         }
 
-        throw NSError(domain: NSCocoaErrorDomain,
-                      code: NSFileWriteFileExistsError,
-                      userInfo: [
-                          NSFilePathErrorKey: standardizedDesiredURL.path,
-                          NSLocalizedDescriptionKey: failureDescription,
-                      ])
+        throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: standardizedDesiredURL.path])
     }
 }

@@ -59,6 +59,15 @@ class ShichiZipUITestCase: XCTestCase {
 
     // MARK: - Helpers
 
+    func step(_ title: String, _ body: () throws -> Void) rethrows {
+        try XCTContext.runActivity(named: title) { _ in try body() }
+    }
+
+    func waitForRemoval(_ element: XCUIElement, timeout: TimeInterval = 5) {
+        let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == NO"), object: element)
+        wait(for: [removed], timeout: timeout)
+    }
+
     /// The file manager window (first window shown on launch).
     var fileManagerWindow: XCUIElement {
         app.windows.firstMatch

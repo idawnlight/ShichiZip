@@ -31,18 +31,17 @@ enum FileManagerTemporaryDirectorySupport {
         let root = rootDirectory(fileManager: fileManager)
         return try makeUniqueDirectory(in: root,
                                        prefix: prefix,
-                                       fileManager: fileManager,
-                                       failureDescription: "Unable to create a unique temporary directory.")
+                                       fileManager: fileManager)
     }
 
     static func makeUniqueDirectory(in parentURL: URL,
                                     prefix: String,
-                                    fileManager: FileManager = .default,
-                                    failureDescription: String) throws -> URL
+                                    fileManager: FileManager = .default) throws -> URL
     {
         try fileManager.createDirectory(at: parentURL,
                                         withIntermediateDirectories: true)
 
+        var lastCollisionError: NSError?
         for _ in 0 ..< directoryCreationAttempts {
             let candidate = parentURL.appendingPathComponent(prefix + randomSuffix(), isDirectory: true)
             do {
@@ -52,15 +51,14 @@ enum FileManagerTemporaryDirectorySupport {
                 if error.domain == NSCocoaErrorDomain,
                    error.code == CocoaError.fileWriteFileExists.rawValue
                 {
+                    lastCollisionError = error
                     continue
                 }
                 throw error
             }
         }
 
-        throw NSError(domain: NSCocoaErrorDomain,
-                      code: CocoaError.fileWriteUnknown.rawValue,
-                      userInfo: [NSLocalizedDescriptionKey: failureDescription])
+        throw lastCollisionError ?? (CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: parentURL.path]) as NSError)
     }
 
     static func isManagedRootItem(_ url: URL) -> Bool {
@@ -74,10 +72,7 @@ enum FileManagerTemporaryDirectorySupport {
         return suffix.count == 8 && suffix.unicodeScalars.allSatisfy(\.isASCIIHexDigit)
     }
 
-    static func isInsideRoot(_ url: URL,
-                             fileManager: FileManager = .default) -> Bool
-    {
-        let root = rootDirectory(fileManager: fileManager)
+    static func isInsideRoot(_ url: URL, root: URL) -> Bool {
         let standardized = url.resolvingSymlinksInPath().standardizedFileURL
         let rootPath = root.path
         let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"

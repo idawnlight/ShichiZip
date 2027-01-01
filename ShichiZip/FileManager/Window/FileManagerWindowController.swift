@@ -1012,11 +1012,16 @@ class FileManagerWindowController: NSWindowController, NSWindowDelegate, NSUserI
                 { session in
                     try SZArchive.calculateHash(forPath: itemPath, methods: methods, session: session)
                 }
-                let details = algorithm.details(hashValues: hashValues)
-                szShowDetailsDialog(title: itemName,
-                                    summary: itemPath,
-                                    details: details,
-                                    for: window)
+                let rows = algorithm.detailRows(hashValues: hashValues)
+                let copyText = rows.map { row in
+                    SZL10n.labelValue(label: SZL10n.colonLabel(text: row.label), value: row.value)
+                }.joined(separator: "\n")
+                szShowPropertiesDialog(title: itemName,
+                                       subtitle: itemPath,
+                                       icon: nil,
+                                       rows: rows,
+                                       copyText: copyText,
+                                       for: window)
             } catch {
                 showErrorAlert(error)
             }

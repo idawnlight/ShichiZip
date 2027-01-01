@@ -257,11 +257,6 @@ enum FileManagerPaneNavigationCommands {
     }
 
     private static func invalidPathError(for path: String) -> NSError {
-        NSError(domain: NSCocoaErrorDomain,
-                code: NSFileNoSuchFileError,
-                userInfo: [
-                    NSFilePathErrorKey: path,
-                    NSLocalizedDescriptionKey: SZL10n.string("app.fileManager.error.pathNotFound", path),
-                ])
+        CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: path]) as NSError
     }
 }

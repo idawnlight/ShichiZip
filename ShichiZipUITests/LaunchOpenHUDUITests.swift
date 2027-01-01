@@ -15,6 +15,8 @@ final class LaunchOpenHUDUITests: ShichiZipUITestCase {
 
         XCTAssertTrue(waitForFile(at: fixture.directory.appendingPathComponent("payload.txt")),
                       "Extract Now should smart-extract the archive payload")
+        XCTAssertEqual(try String(contentsOf: fixture.directory.appendingPathComponent("payload.txt"), encoding: .utf8), "extract now")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.archive.path))
     }
 
     func testBrowseButtonOpensArchiveContentsInsteadOfExtracting() throws {
@@ -30,6 +32,7 @@ final class LaunchOpenHUDUITests: ShichiZipUITestCase {
         let pathPredicate = NSPredicate(format: "value CONTAINS %@", fixture.archive.lastPathComponent)
         let pathExpectation = XCTNSPredicateExpectation(predicate: pathPredicate, object: leftPanePathField)
         wait(for: [pathExpectation], timeout: 10)
+        XCTAssertTrue(leftPaneTable.cells.staticTexts["browse.txt"].waitForExistence(timeout: 5))
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("browse.txt").path),
                        "Browse should open the archive in the file manager without extracting it")
     }
@@ -43,6 +46,9 @@ final class LaunchOpenHUDUITests: ShichiZipUITestCase {
 
         XCTAssertTrue(waitForFile(at: fixture.directory.appendingPathComponent("countdown.txt"), timeout: 20),
                       "Countdown expiry should extract before the app is allowed to quit")
+        XCTAssertEqual(try String(contentsOf: fixture.directory.appendingPathComponent("countdown.txt"), encoding: .utf8), "countdown")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.archive.path))
+        if app.state != .notRunning { XCTAssertFalse(launchOpenHUDButton("launchOpenHUD.extractNow").exists) }
     }
 
     private func launchForLaunchOpenHUD(archiveURL: URL,

@@ -4,6 +4,9 @@
 "app.optional" = "可选";
 "app.reenterPassword" = "再次输入密码";
 
+"app.about.bundleIdLabel" = "标识符";
+"app.about.coreLabel" = "内核";
+
 "app.archive.error.addSourcesDifferentFolders" = "添加到已打开压缩包的所有项目必须来自同一个文件夹。";
 "app.archive.error.cancelled" = "已取消";
 "app.archive.error.compressionFailedFormat" = "压缩失败 (0x%08X)";
@@ -40,15 +43,13 @@
 "app.compress.excludeOfficeLockFilesHelp" = "Word、WPS 等打开文档时生成的 ~$*、.~* 文件";
 "app.compress.order" = "阶数：";
 
-"app.deleteTempFiles.deleteContents" = "删除「%@」及其全部内容？";
-"app.deleteTempFiles.deleteFile" = "删除「%@」？";
-"app.deleteTempFiles.deleteMultiple" = "删除选中的 %d 个项目？";
-"app.deleteTempFiles.deleting" = "正在删除选中项…";
-"app.deleteTempFiles.folder" = "文件夹：";
+"app.deleteTempFiles.columnItem" = "项目";
 "app.deleteTempFiles.item" = "个项目";
 "app.deleteTempFiles.items" = "个项目";
-"app.deleteTempFiles.loading" = "正在加载临时文件…";
-"app.deleteTempFiles.title" = "删除临时文件";
+
+"app.dialog.archiveSizeLabel" = "压缩包大小：";
+"app.dialog.copied" = "已拷贝";
+"app.dialog.itemsLabel" = "项目：";
 
 "app.extract.createSeparateFolder" = "创建独立的目标文件夹";
 "app.extract.currentPaths" = "当前路径";
@@ -134,7 +135,6 @@
 "app.fileManager.suspendedDescription" = "此窗格已关闭，点击下方按钮或在地址栏中输入路径以重新打开。";
 "app.fileManager.testOK" = "测试通过";
 
-"app.launchOpen.action.browse" = "浏览";
 "app.launchOpen.action.extractNow" = "立即解压";
 "app.launchOpen.countdown" = "将在 %d 秒后自动解压。";
 "app.launchOpen.title.many" = "正在打开 %d 个压缩包";
@@ -250,6 +250,8 @@
 
 "benchmark.passes" = "轮数：";
 
+"checksum.calculating" = "正在校验…";
+
 "column.changed" = "元数据修改时间";
 "column.hostOS" = "宿主系统";
 
@@ -271,7 +273,7 @@
 
 "shell.openArchive" = "打开压缩包…";
 
-"tools.deleteTempFiles" = "删除临时文件...";
+"tools.deleteTempFiles" = "删除临时文件…";
 
 "view.foldersHistory" = "文件夹历史…";
 "view.openRootFolder" = "打开根目录";

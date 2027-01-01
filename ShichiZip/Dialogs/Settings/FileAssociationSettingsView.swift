@@ -259,21 +259,6 @@ struct FileAssociationSettingsView: View {
     }
 
     private var filteredAssociations: [FileAssociation] {
-        let query = searchText
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        guard !query.isEmpty else {
-            return model.associations
-        }
-
-        return model.associations.filter { association in
-            association.displayName.localizedCaseInsensitiveContains(query)
-                || association.fileExtensions.contains {
-                    $0.localizedCaseInsensitiveContains(query)
-                }
-                || association.contentTypeIdentifiers.contains {
-                    $0.localizedCaseInsensitiveContains(query)
-                }
-        }
+        FileAssociation.filter(model.associations, matching: searchText)
     }
 }

@@ -133,6 +133,10 @@ struct FileManagerArchiveLevel {
         return URL(fileURLWithPath: archivePath).standardizedFileURL
     }
 
+    var sourceTreeLocationDisplayPath: String {
+        currentSubdir.isEmpty ? displayPathPrefix : displayPathPrefix + "/" + currentSubdir
+    }
+
     var coordinatedLocation: FileManagerCoordinatedArchiveLocation? {
         guard let topLevelArchiveURL else { return nil }
         return FileManagerCoordinatedArchiveLocation(archiveURL: topLevelArchiveURL,
