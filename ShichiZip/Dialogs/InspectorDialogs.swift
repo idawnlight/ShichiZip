@@ -165,25 +165,48 @@ func szMakeAboutDialogController(metadata: AppBuildInfo.AboutMetadata,
     if let bundleId = metadata.bundleIdentifier, !bundleId.isEmpty {
         leftRows.append((SZL10n.string("app.about.bundleIdLabel"), bundleId))
     }
+    if let signing = metadata.signing, !signing.isEmpty {
+        leftRows.append((SZL10n.string("app.about.signingLabel"), signing))
+    }
+    if let buildTimestamp = metadata.buildTimestamp, !buildTimestamp.isEmpty {
+        leftRows.append((SZL10n.string("app.about.builtLabel"), buildTimestamp))
+    }
     let leftMeta = makeMetaColumn(rows: leftRows)
-    let rightMeta = makeMetaColumn(rows: [
+
+    var rightRows: [(String, String)] = [
         (SZL10n.string("app.about.coreLabel"), metadata.coreVersion),
-    ])
+    ]
+    if let buildSummary = metadata.buildSummary, !buildSummary.isEmpty {
+        rightRows.append((SZL10n.string("app.about.buildLabel"), buildSummary))
+    }
+    if let sdkSummary = metadata.sdkSummary, !sdkSummary.isEmpty {
+        rightRows.append((SZL10n.string("app.about.sdkLabel"), sdkSummary))
+    }
+    if let xcodeSummary = metadata.xcodeSummary, !xcodeSummary.isEmpty {
+        rightRows.append((SZL10n.string("app.about.xcodeLabel"), xcodeSummary))
+    }
+    let rightMeta = makeMetaColumn(rows: rightRows)
 
     let metaContainer = NSView()
     metaContainer.translatesAutoresizingMaskIntoConstraints = false
     metaContainer.addSubview(leftMeta)
     metaContainer.addSubview(rightMeta)
     let halfWidth = floor((targetWidth - 48) * 0.5)
+    let leftBottom = leftMeta.bottomAnchor.constraint(equalTo: metaContainer.bottomAnchor)
+    leftBottom.priority = .defaultLow
+    let rightBottom = rightMeta.bottomAnchor.constraint(equalTo: metaContainer.bottomAnchor)
+    rightBottom.priority = .defaultLow
     NSLayoutConstraint.activate([
         leftMeta.leadingAnchor.constraint(equalTo: metaContainer.leadingAnchor),
         leftMeta.topAnchor.constraint(equalTo: metaContainer.topAnchor),
-        leftMeta.bottomAnchor.constraint(equalTo: metaContainer.bottomAnchor),
+        leftMeta.bottomAnchor.constraint(lessThanOrEqualTo: metaContainer.bottomAnchor),
+        leftBottom,
         leftMeta.widthAnchor.constraint(greaterThanOrEqualToConstant: halfWidth),
 
         rightMeta.leadingAnchor.constraint(equalTo: leftMeta.trailingAnchor, constant: 24),
         rightMeta.topAnchor.constraint(equalTo: metaContainer.topAnchor),
         rightMeta.bottomAnchor.constraint(lessThanOrEqualTo: metaContainer.bottomAnchor),
+        rightBottom,
         rightMeta.trailingAnchor.constraint(lessThanOrEqualTo: metaContainer.trailingAnchor),
     ])
 

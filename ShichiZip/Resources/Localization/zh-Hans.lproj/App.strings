@@ -3,8 +3,13 @@
 "app.labelColon" = "%@：";
 "app.optional" = "可选";
 
+"app.about.buildLabel" = "构建";
+"app.about.builtLabel" = "构建时间";
 "app.about.bundleIdLabel" = "标识符";
 "app.about.coreLabel" = "内核";
+"app.about.sdkLabel" = "SDK";
+"app.about.signingLabel" = "签名";
+"app.about.xcodeLabel" = "Xcode";
 
 "app.archive.error.addSourcesDifferentFolders" = "添加到已打开压缩包的所有项目必须来自同一个文件夹。";
 "app.archive.error.cancelled" = "已取消";

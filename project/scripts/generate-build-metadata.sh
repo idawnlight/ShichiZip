@@ -17,6 +17,14 @@ else
   short_hash="$(git -C "${SRCROOT}" rev-parse --short HEAD 2>/dev/null || printf 'unknown')"
 fi
 
+if [ -n "${BUILD_TIMESTAMP:-}" ]; then
+  build_timestamp="${BUILD_TIMESTAMP}"
+elif [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+  build_timestamp="$(date -u -r "${SOURCE_DATE_EPOCH}" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || date -u '+%Y-%m-%d %H:%M UTC')"
+else
+  build_timestamp="$(date -u '+%Y-%m-%d %H:%M UTC')"
+fi
+
 set_plist_value() {
   plist_path="$1"
   plist_key="$2"
@@ -29,6 +37,9 @@ set_plist_value() {
 
 set_plist_value "${info_plist}" "CFBundleVersion" "${commit_count}"
 set_plist_value "${info_plist}" "ShichiZipGitShortHash" "${short_hash}"
+if [ "${WRAPPER_EXTENSION:-}" = "app" ]; then
+  set_plist_value "${info_plist}" "ShichiZipBuildTimestamp" "${build_timestamp}"
+fi
 
 # Convert Info.plist to binary format for Release builds.
 if [ "${CONFIGURATION}" = "Release" ]; then
