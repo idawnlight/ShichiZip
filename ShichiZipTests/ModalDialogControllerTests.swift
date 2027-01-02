@@ -1,4 +1,5 @@
 import AppKit
+import Security
 import XCTest
 #if SHICHIZIP_ZS_VARIANT
     @testable import ShichiZip_ZS
@@ -1802,7 +1803,12 @@ final class ModalDialogControllerTests: XCTestCase {
             appName: "ShichiZip",
             version: "0.4.0 (540, 125cbbf)",
             bundleIdentifier: "ee.dawn.ShichiZip",
+            signing: "Ad-hoc (d3c870da)",
+            buildTimestamp: "2027-01-02 14:49 UTC",
             coreVersion: "7-Zip 26.00",
+            buildSummary: "Debug (arm64)",
+            sdkSummary: "macOS 27.3 (min 14.0)",
+            xcodeSummary: "27.3 (27C47)",
             copyright: "GitHub: idawnlight/ShichiZip, 7-Zip based.",
         )
         let aboutModal = szMakeAboutDialogController(
@@ -1820,7 +1826,27 @@ final class ModalDialogControllerTests: XCTestCase {
         let fieldValues = Set(collectTextFields(in: aboutRoot).map(\.stringValue))
         XCTAssertTrue(fieldValues.contains("0.4.0 (540, 125cbbf)"))
         XCTAssertTrue(fieldValues.contains("ee.dawn.ShichiZip"))
+        XCTAssertTrue(fieldValues.contains("Ad-hoc (d3c870da)"))
+        XCTAssertTrue(fieldValues.contains("2027-01-02 14:49 UTC"))
         XCTAssertTrue(fieldValues.contains("7-Zip 26.00"))
+        XCTAssertTrue(fieldValues.contains("Debug (arm64)"))
+        XCTAssertTrue(fieldValues.contains("macOS 27.3 (min 14.0)"))
+        XCTAssertTrue(fieldValues.contains("27.3 (27C47)"))
+        XCTAssertEqual(AppBuildInfo.formattedXcodeVersion(from: "2730"), "27.3")
+        XCTAssertEqual(AppBuildInfo.formattedXcodeVersion(from: "1621"), "16.2.1")
+        XCTAssertEqual(AppBuildInfo.formattedXcodeVersion(from: "0941"), "9.4.1")
+        XCTAssertEqual(AppBuildInfo.signingSummary(identifier: nil, signatureFlags: 0, teamIdentifier: nil, uniqueHash: nil),
+                       "Unsigned")
+        XCTAssertEqual(AppBuildInfo.signingSummary(identifier: "ee.dawn.ShichiZip",
+                                                   signatureFlags: SecCodeSignatureFlags.adhoc.rawValue,
+                                                   teamIdentifier: nil,
+                                                   uniqueHash: Data([0xD3, 0xC8, 0x70, 0xDA, 0x09])),
+                       "Ad-hoc (d3c870da)")
+        XCTAssertEqual(AppBuildInfo.signingSummary(identifier: "ee.dawn.ShichiZip",
+                                                   signatureFlags: 0,
+                                                   teamIdentifier: "VNM753Y3JX",
+                                                   uniqueHash: nil),
+                       "Signed (VNM753Y3JX)")
     }
 
     func testStandaloneDestinationPromptValidatesAndReturnsItsTargetWithAVisibleParent() async throws {

@@ -3,8 +3,13 @@
 "app.labelColon" = "%@：";
 "app.optional" = "選用";
 
+"app.about.buildLabel" = "建置";
+"app.about.builtLabel" = "建置時間";
 "app.about.bundleIdLabel" = "識別碼";
 "app.about.coreLabel" = "核心";
+"app.about.sdkLabel" = "SDK";
+"app.about.signingLabel" = "簽章";
+"app.about.xcodeLabel" = "Xcode";
 
 "app.archive.error.addSourcesDifferentFolders" = "加入已開啟壓縮檔的所有項目都必須來自同一個資料夾。";
 "app.archive.error.cancelled" = "已取消";

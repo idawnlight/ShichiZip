@@ -16,16 +16,14 @@ final class AppQuickActionHandler {
         self.shouldRevealSmartQuickExtractDestination = shouldRevealSmartQuickExtractDestination
     }
 
-    func handleLaunchURL(_ url: URL) {
-        SZLog.info(Self.logPrefix, "received launchURL=\(url.absoluteString)")
+    func handleLaunchURL(_ url: URL, senderAuditToken: Data?) {
         do {
-            SZLog.info(Self.logPrefix, "consuming launchURL=\(url.absoluteString)")
-            let request = try ShichiZipQuickActionTransport.consumeRequest(from: url)
+            let request = try ShichiZipQuickActionTransport.consumeRequest(from: url, senderAuditToken: senderAuditToken)
             SZLog.info(Self.logPrefix, "decoded request action=\(request.action.rawValue) pathCount=\(request.paths.count)")
             NSApp.activate(ignoringOtherApps: true)
             try handle(request)
         } catch {
-            SZLog.error(Self.logPrefix, "failed launchURL=\(url.absoluteString) error=\(String(describing: error))")
+            SZLog.error(Self.logPrefix, "failed to consume Quick Action error=\(String(describing: error))")
             szPresentError(error, for: NSApp.keyWindow ?? NSApp.mainWindow)
         }
     }

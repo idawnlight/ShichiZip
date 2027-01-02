@@ -151,6 +151,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, FileManagerDocumentOpenRouti
     }
 
     func application(_: NSApplication, open urls: [URL]) {
+        let senderAuditToken = urls.count == 1 ? NSAppleEventManager.shared().currentAppleEvent?
+            .attributeDescriptor(forKeyword: AEKeyword(keySenderAuditTokenAttr))?.data : nil
         launchOpenCoordinator.noteLaunchOpenDelivered()
 
         var archiveURLs: [URL] = []
@@ -159,7 +161,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, FileManagerDocumentOpenRouti
             if url.isFileURL {
                 archiveURLs.append(url)
             } else if ShichiZipQuickActionTransport.canHandle(url) {
-                quickActionHandler.handleLaunchURL(url)
+                quickActionHandler.handleLaunchURL(url, senderAuditToken: senderAuditToken)
             }
         }
 

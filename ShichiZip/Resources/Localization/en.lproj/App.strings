@@ -3,8 +3,13 @@
 "app.labelColon" = "%@:";
 "app.optional" = "Optional";
 
+"app.about.buildLabel" = "Build";
+"app.about.builtLabel" = "Built";
 "app.about.bundleIdLabel" = "Bundle ID";
 "app.about.coreLabel" = "Core";
+"app.about.sdkLabel" = "SDK";
+"app.about.signingLabel" = "Signing";
+"app.about.xcodeLabel" = "Xcode";
 
 "app.archive.error.addSourcesDifferentFolders" = "All items added to an open archive must come from the same folder.";
 "app.archive.error.cancelled" = "Cancelled";

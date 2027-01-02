@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 @testable import ShichiZipQuickActionCore
 import XCTest
@@ -8,6 +9,7 @@ import XCTest
 #endif
 
 final class QuickActionTransportTests: XCTestCase {
+    private typealias Transport = ShichiZipQuickActionTransport
     private var requestDirectoryURL: URL!
 
     override func setUpWithError() throws {
@@ -145,6 +147,114 @@ final class QuickActionTransportTests: XCTestCase {
         XCTAssertEqual(consumedRequest.action, .compress)
         XCTAssertEqual(consumedRequest.fileURLs, sourceURLs.map(\.standardizedFileURL))
         XCTAssertEqual(try stagedPayloadURLs().count, 0)
+    }
+
+    func testRejectsAmbiguousOrMalformedQuickActionURLs() throws {
+        let id = UUID().uuidString.lowercased()
+        let hash = String(repeating: "ab", count: 32)
+        for query in [
+            "request=bad", "request=\(id)&request=\(id)", "request=\(id)&other=value",
+            "request=\(id)&pasteboard=\(id)&sha256=\(hash)", "pasteboard=\(id)", "sha256=\(hash)",
+            "pasteboard=\(id)&pasteboard=\(id)", "pasteboard=bad&sha256=\(hash)",
+            "pasteboard=\(id)&sha256=abc", "pasteboard=\(id)&sha256=\(hash.uppercased())",
+            "pasteboard=\(id)&sha256=\(hash)&sha256=\(hash)",
+        ] {
+            let url = try XCTUnwrap(URL(string: "\(Transport.urlScheme)://quick-action/finder?\(query)"))
+            XCTAssertThrowsError(try Transport.consumeRequest(from: url)) { error in
+                guard case ShichiZipQuickActionError.invalidLaunchURL = error else {
+                    return XCTFail("Expected invalidLaunchURL for \(query), got \(error)")
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testAdHocPasteboardRoundTripWaitsForReceiptAndReleasesOnce() async throws {
+        let request = ShichiZipQuickActionRequest(action: .compress, fileURLs: [requestDirectoryURL])
+        let token = Data(repeating: 1, count: MemoryLayout<audit_token_t>.size)
+        var receipt: Task<ShichiZipQuickActionRequest, Error>?
+        var releases = 0
+        try await Transport.sendViaPasteboard(request, timeout: .seconds(2), release: { board in
+            releases += 1
+            board.releaseGlobally()
+        }) { url in
+            XCTAssertEqual(url.scheme, Transport.urlScheme)
+            XCTAssertEqual(url.host, "quick-action")
+            XCTAssertEqual(url.path, "/finder")
+            receipt = Task { @MainActor in
+                try Transport.consumeRequest(from: url, senderAuditToken: token, allowPasteboard: true) { $0 == token }
+            }
+            return true
+        }
+        let received = try await XCTUnwrap(receipt).value
+        XCTAssertEqual(received.action, request.action)
+        XCTAssertEqual(received.paths, request.paths)
+        XCTAssertEqual(releases, 1)
+        XCTAssertTrue(try stagedPayloadURLs().isEmpty)
+    }
+
+    @MainActor
+    func testPasteboardRequiresAdHocHostVerifiedSenderAndOriginalBytes() async throws {
+        let request = ShichiZipQuickActionRequest(action: .showInFileManager, fileURLs: [requestDirectoryURL])
+        let token = Data(repeating: 1, count: MemoryLayout<audit_token_t>.size)
+        let other = Data(repeating: 2, count: token.count)
+        XCTAssertFalse(Transport.usesAdHocPasteboard, "A test directory must keep the file transport")
+        try await Transport.sendViaPasteboard(request, timeout: .seconds(2)) { url in
+            let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            let id = try XCTUnwrap(items.first { $0.name == "pasteboard" }?.value)
+            let board = NSPasteboard(name: NSPasteboard.Name("ee.dawn.ShichiZip.quick-action.\(id)"))
+            let type = NSPasteboard.PasteboardType("ee.dawn.ShichiZip.quick-action-request")
+            let data = try XCTUnwrap(board.data(forType: type))
+            let initialCount = board.changeCount
+            let rejected: [(Bool, Data?)] = [(false, token), (true, nil), (true, Data()), (true, other)]
+            for (allowed, sender) in rejected {
+                XCTAssertThrowsError(try Transport.consumeRequest(from: url, senderAuditToken: sender, allowPasteboard: allowed) { $0 == token }) { error in
+                    guard case ShichiZipQuickActionError.transportUnavailable = error else {
+                        return XCTFail("Expected transportUnavailable, got \(error)")
+                    }
+                }
+                XCTAssertEqual(board.changeCount, initialCount)
+                XCTAssertEqual(board.data(forType: type), data)
+            }
+
+            // The JSON remains valid, but its exact bytes no longer match the launch URL.
+            board.clearContents()
+            XCTAssertTrue(board.setData(data + Data(" ".utf8), forType: type))
+            let changedCount = board.changeCount
+            XCTAssertThrowsError(try Transport.consumeRequest(from: url, senderAuditToken: token, allowPasteboard: true) { $0 == token }) { error in
+                guard case ShichiZipQuickActionError.invalidPayload = error else {
+                    return XCTFail("Expected invalidPayload, got \(error)")
+                }
+            }
+            XCTAssertNotEqual(board.changeCount, changedCount)
+            return true
+        }
+    }
+
+    @MainActor
+    func testAdHocPasteboardReleasesOnLaunchFailureTimeoutAndCancellation() async throws {
+        let request = ShichiZipQuickActionRequest(action: .openInShichiZip, fileURLs: [requestDirectoryURL])
+        var releases = 0
+        let release = { (board: NSPasteboard) in
+            releases += 1
+            board.releaseGlobally()
+        }
+        for opened in [false, true] {
+            do {
+                try await Transport.sendViaPasteboard(request, timeout: .zero, release: release) { _ in opened }
+                XCTFail("Expected launch failure or timeout")
+            } catch ShichiZipQuickActionError.launchFailed {}
+        }
+
+        let task = Task { @MainActor in
+            try await Transport.sendViaPasteboard(request, release: release) { _ in true }
+        }
+        task.cancel()
+        do {
+            try await task.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertEqual(releases, 3)
     }
 
     func testSmartQuickExtractLaunchURLRejectsDifferentScheme() throws {
