@@ -265,9 +265,9 @@ extension CompressDialogController {
         let effectiveAdvancedOptions: (FormatOption, MethodOption?, AdvancedOptionsState) -> (state: AdvancedOptionsState, capabilities: AdvancedOptionsCapabilities)
         let makeTimePrecisionOptions: (AdvancedOptionsCapabilities) -> [Option<SZCompressionTimePrecision>]
 
-        func beginSheet(on parent: NSWindow, for format: FormatOption,
-                        method: MethodOption?, initialState: AdvancedOptionsState,
-                        onAccept: @escaping @MainActor (AdvancedOptionsState) -> Void)
+        func present(on parent: NSWindow, for format: FormatOption,
+                     method: MethodOption?, initialState: AdvancedOptionsState,
+                     onAccept: @escaping @MainActor (AdvancedOptionsState) -> Void)
         {
             let baseCapabilities = baseAdvancedOptionsCapabilities(format,
                                                                    method?.methodName)
@@ -549,8 +549,9 @@ extension CompressDialogController {
                                                      ],
                                                      accessoryView: wrapper,
                                                      preferredFirstResponder: nil)
-            controller.beginSheetModal(for: parent) { buttonIndex in
-                // NSControl targets are weak. Keep the refresh actions alive for the entire sheet.
+            let host = NSApp.modalWindow === parent && parent.sheetParent == nil ? nil : parent
+            controller.szBeginSheetOrRunModal(for: host) { buttonIndex in
+                // NSControl targets are weak. Keep the refresh actions alive for the entire dialog.
                 withExtendedLifetime(refreshHandler) {}
                 guard buttonIndex == 1 else { return }
                 let updatedState = AdvancedOptionsState(

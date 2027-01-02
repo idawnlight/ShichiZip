@@ -290,12 +290,18 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
         }
     }
 
+    /// A nested application-modal dialog blocks the form without appearing in attachedSheet.
+    private var isBlockedByModalWindow: Bool {
+        guard let currentDialogWindow, let modal = NSApp.modalWindow else { return false }
+        return modal !== currentDialogWindow
+    }
+
     /// Unknown sources start with the multi-item formats and an unstripped name.
     /// Only adopt the single-file defaults if the user hasn't started editing them.
     func enableSingleFileFormats() {
         guard let contentController, let format = selectedFormatOption() else { return }
         let initial = contentController.initialState
-        let usesDefaults = currentDialogWindow?.attachedSheet == nil
+        let usesDefaults = currentDialogWindow?.attachedSheet == nil && !isBlockedByModalWindow
             && contentController.currentState(advancedOptions: advancedOptionsState) == initial
         suggestedBaseName = Self.suggestedArchiveBaseName(for: sourceURLs, baseDirectory: baseDirectory,
                                                           isSingleFile: true)
@@ -431,10 +437,10 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
     }
 
     @objc func showAdvancedOptions(_: Any?) {
-        // Start the sheet from the action itself: runModal does not drain main-actor tasks.
-        guard let parent = szSheetParentWindow(currentDialogWindow), let format = selectedFormatOption() else { return }
-        makeAdvancedOptionsPresenter().beginSheet(on: parent, for: format,
-                                                  method: selectedMethodOption(), initialState: advancedOptionsState)
+        guard !isBlockedByModalWindow, let parent = szAvailableDialogHost(currentDialogWindow),
+              let format = selectedFormatOption() else { return }
+        makeAdvancedOptionsPresenter().present(on: parent, for: format,
+                                               method: selectedMethodOption(), initialState: advancedOptionsState)
         { [weak self] updatedState in
             guard let self else { return }
             advancedOptionsState = updatedState

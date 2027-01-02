@@ -84,6 +84,12 @@ struct GeneralSettingsView: View {
 
     private var windowAndLayoutSection: some View {
         SettingsSectionView(SZL10n.string("app.settings.windowAndLayout")) {
+            Toggle(
+                SZL10n.string("app.settings.preferStandaloneDialogWindows"),
+                isOn: store.boolBinding(.preferStandaloneDialogWindows),
+            )
+            .accessibilityIdentifier("settings.preferStandaloneDialogWindows")
+
             VStack(alignment: .leading, spacing: 8) {
                 Toggle(
                     SZL10n.string("app.settings.rememberFileManagerWindowFrame"),

@@ -86,9 +86,10 @@ private final class ModalDialogWindow: NSWindow {
     weak var cancelButton: NSButton?
 
     override func orderOut(_ sender: Any?) {
-        // Ordering out a sheet directly doesn't necessarily end its sheet session.
-        if isVisible, sheetParent != nil || NSApp.modalWindow === self {
-            (windowController as? SZModalDialogController)?.cancelModalPresentation()
+        // Direct orderOut bypasses windowWillClose. Dismissal itself orders the window out.
+        if isVisible, let dialog = windowController as? SZModalDialogController, !dialog.isClosingOrCompleted {
+            dialog.cancelModalPresentation()
+            return
         }
         super.orderOut(sender)
     }
@@ -319,14 +320,19 @@ final class SZModalDialogController: NSWindowController, NSWindowDelegate {
         return false
     }
 
-    func beginSheetModal(for parent: NSWindow, completionHandler: @escaping Completion) {
+    private func beginPresentation(_ completionHandler: @escaping Completion) -> NSWindow? {
         guard let window, !isClosingOrCompleted, self.completionHandler == nil else {
             completionHandler(selectedButtonIndex ?? cancelButtonIndex)
-            return
+            return nil
         }
         selfRetainer = self
-        presentationParent = parent
         self.completionHandler = completionHandler
+        return window
+    }
+
+    func beginSheetModal(for parent: NSWindow, completionHandler: @escaping Completion) {
+        guard let window = beginPresentation(completionHandler) else { return }
+        presentationParent = parent
         NotificationCenter.default.addObserver(self, selector: #selector(parentWillClose(_:)),
                                                name: NSWindow.willCloseNotification, object: parent)
         parent.beginSheet(window) { [weak self] _ in
@@ -348,11 +354,20 @@ final class SZModalDialogController: NSWindowController, NSWindowDelegate {
         cancelModalPresentation()
     }
 
-    func runModal() -> Int {
-        guard let window, !isClosingOrCompleted else { return selectedButtonIndex ?? cancelButtonIndex }
+    private func orderFront(_ window: NSWindow) {
         window.center()
         window.makeKeyAndOrderFront(nil)
         activatePreferredFirstResponder()
+    }
+
+    func presentStandaloneWindow(completionHandler: @escaping Completion) {
+        guard let window = beginPresentation(completionHandler) else { return }
+        orderFront(window)
+    }
+
+    func runModal() -> Int {
+        guard let window, !isClosingOrCompleted else { return selectedButtonIndex ?? cancelButtonIndex }
+        orderFront(window)
         NSApp.runModal(for: window)
         cancelModalPresentation()
         return selectedButtonIndex ?? cancelButtonIndex

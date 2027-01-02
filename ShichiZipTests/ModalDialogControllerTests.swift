@@ -275,8 +275,6 @@ final class ModalDialogControllerTests: XCTestCase {
             let dialog = makeDialog()
             let window = try XCTUnwrap(dialog.window)
             defer { window.close() }
-            let content = try XCTUnwrap(window.contentView)
-            let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
             let commandW = try keyEvent("w", code: 13, modifiers: .command, in: window)
             var validated: [Int] = []
             dialog.shouldFinishHandler = { index in
@@ -287,13 +285,7 @@ final class ModalDialogControllerTests: XCTestCase {
                 defer { dialog.cancelModalPresentation() }
                 XCTAssertTrue(NSApp.modalWindow === window)
                 XCTAssertNil(window.sheetParent)
-                XCTAssertTrue(window.styleMask.contains([.titled, .closable]))
-                XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
-                XCTAssertEqual(window.titleVisibility, .visible)
-                XCTAssertFalse(window.titlebarAppearsTransparent)
-                let closeFrame = close.convert(close.bounds, to: nil)
-                XCTAssertFalse(closeFrame.isEmpty)
-                XCTAssertFalse(closeFrame.intersects(content.convert(content.bounds, to: nil)))
+                self.checkStandaloneTitlebar(window)
                 if useShortcut {
                     XCTAssertTrue(window.performKeyEquivalent(with: commandW))
                 } else {
@@ -304,6 +296,19 @@ final class ModalDialogControllerTests: XCTestCase {
             XCTAssertEqual(dialog.runModal(), dialog.cancelButtonIndex)
             XCTAssertEqual(validated, [dialog.cancelButtonIndex])
         }
+    }
+
+    private func checkStandaloneTitlebar(_ window: NSWindow) {
+        XCTAssertTrue(window.styleMask.contains([.titled, .closable]))
+        XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
+        XCTAssertEqual(window.titleVisibility, .visible)
+        XCTAssertFalse(window.titlebarAppearsTransparent)
+        guard let content = window.contentView, let close = window.standardWindowButton(.closeButton) else {
+            return XCTFail("Missing content or close button")
+        }
+        let closeFrame = close.convert(close.bounds, to: nil)
+        XCTAssertFalse(closeFrame.isEmpty)
+        XCTAssertFalse(closeFrame.intersects(content.convert(content.bounds, to: nil)))
     }
 
     func testTitlesUseTheirNaturalWidthUpToEachStylesMaximum() throws {
@@ -827,6 +832,67 @@ final class ModalDialogControllerTests: XCTestCase {
         XCTAssertEqual(NSApp.runModalSession(session), .continue)
     }
 
+    func testStandalonePreferenceRunsPromptAndNestedErrorModally() throws {
+        XCTAssertFalse(SZSettings.preferStandaloneDialogWindows)
+        SZSettings.preferStandaloneDialogWindows = true
+        defer { SZSettings.preferStandaloneDialogWindows = false }
+        let parent = makeSheetParent()
+        defer { parent.close() }
+        let prompt = makePrompt()
+        let window = try XCTUnwrap(prompt.window)
+        var sawError = false
+        szAfterModalEvent {
+            defer { prompt.cancelModalPresentation() }
+            XCTAssertTrue(NSApp.modalWindow === window)
+            XCTAssertNil(window.sheetParent)
+            XCTAssertNil(parent.attachedSheet)
+            szAfterModalEvent {
+                guard let error = NSApp.modalWindow, error !== window else {
+                    return XCTFail("Expected a nested modal error")
+                }
+                sawError = true
+                XCTAssertNil(window.attachedSheet)
+                XCTAssertNil(error.sheetParent)
+                error.cancelOperation(nil)
+            }
+            szPresentError(CocoaError(.fileReadNoPermission), for: window)
+            XCTAssertTrue(sawError)
+            XCTAssertTrue(NSApp.modalWindow === window)
+            prompt.finish(withButtonIndex: 1)
+        }
+        var results: [Int] = []
+        prompt.szBeginSheetOrRunModal(for: parent) { results.append($0) }
+        XCTAssertEqual(results, [1])
+        XCTAssertNil(parent.attachedSheet)
+        XCTAssertNil(NSApp.modalWindow)
+    }
+
+    func testSavePanelUsesSheetByDefaultAndRunModalWhenStandaloneIsPreferred() {
+        XCTAssertFalse(SZSettings.preferStandaloneDialogWindows)
+        let parent = makeSheetParent()
+        defer { parent.close() }
+        let panel = RecordingSavePanel()
+        let completion = expectation(description: "Deferred sheet result")
+        var result: NSApplication.ModalResponse?
+        panel.szBeginSheetOrRunModal(for: parent) { response in
+            result = response
+            completion.fulfill()
+        }
+        XCTAssertTrue(panel.sheetHost === parent)
+        XCTAssertNil(result)
+        wait(for: [completion], timeout: 2)
+        XCTAssertEqual(result, .cancel)
+
+        SZSettings.preferStandaloneDialogWindows = true
+        defer { SZSettings.preferStandaloneDialogWindows = false }
+        panel.sheetHost = nil
+        result = nil
+        panel.szBeginSheetOrRunModal(for: parent) { result = $0 }
+        XCTAssertEqual(result, .OK)
+        XCTAssertNil(panel.sheetHost)
+        XCTAssertNil(parent.attachedSheet)
+    }
+
     func testSheetCompletionRunsAfterDetachSoSubsequentErrorAttachesToParent() throws {
         let parent = makeSheetParent()
         defer { parent.close() }
@@ -1330,6 +1396,79 @@ final class ModalDialogControllerTests: XCTestCase {
         }
     }
 
+    func testPropertiesAndAboutUseNonModalWindowsWhenStandaloneIsPreferred() async throws {
+        XCTAssertFalse(SZSettings.preferStandaloneDialogWindows)
+        let parent = makeSheetParent()
+        defer { parent.close() }
+        let delegate = try XCTUnwrap(NSApp.delegate as? AppDelegate)
+        let rows = [SZDetailRow(label: "CRC-32", value: "E982ED18", monospaced: true)]
+        szShowPropertiesDialog(title: "hashme.txt", rows: rows, copyText: "E982ED18", for: parent)
+        let sheet = try XCTUnwrap(parent.attachedSheet)
+        XCTAssertTrue(sheet.sheetParent === parent)
+        XCTAssertNil(szAvailableDialogHost(parent))
+        sheet.cancelOperation(nil)
+        XCTAssertNil(parent.attachedSheet)
+
+        SZSettings.preferStandaloneDialogWindows = true
+        defer { SZSettings.preferStandaloneDialogWindows = false }
+        for about in [false, true] {
+            weak var controller: SZModalDialogController?
+            parent.makeKeyAndOrderFront(nil)
+            if about {
+                delegate.showAbout(nil)
+            } else {
+                szShowPropertiesDialog(title: "hashme.txt", rows: rows, copyText: "E982ED18", for: parent)
+            }
+            let window = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.windowController is SZModalDialogController })
+            controller = window.windowController as? SZModalDialogController
+            XCTAssertNil(window.sheetParent)
+            XCTAssertNil(parent.attachedSheet)
+            XCTAssertNil(NSApp.modalWindow)
+            checkStandaloneTitlebar(window)
+            window.performClose(nil)
+            XCTAssertFalse(window.isVisible)
+            await Task.yield()
+            XCTAssertNil(controller)
+        }
+    }
+
+    func testParentlessInspectorReleasesAfterEveryClosePathAndCompletesOnce() async throws {
+        XCTAssertFalse(SZSettings.preferStandaloneDialogWindows)
+        for action in ["ok", "escape", "commandPeriod", "commandW", "performClose", "close", "orderOut"] {
+            weak var retained: SZModalDialogController?
+            var results: [Int] = []
+            var closes = 0
+            try autoreleasepool {
+                let window = try autoreleasepool {
+                    let dialog = szMakeAboutDialogController(metadata: AppBuildInfo.aboutMetadata(), licenseText: "License")
+                    retained = dialog
+                    dialog.didCloseHandler = { closes += 1 }
+                    dialog.szBeginSheetOrOrderFront(for: nil) { results.append($0) }
+                    return try XCTUnwrap(dialog.window)
+                }
+                XCTAssertNotNil(retained)
+                XCTAssertTrue(window.isVisible)
+                XCTAssertNil(window.sheetParent)
+                XCTAssertNil(NSApp.modalWindow)
+                switch action {
+                case "ok": try XCTUnwrap(window.defaultButtonCell?.controlView as? NSButton).performClick(nil)
+                case "escape": XCTAssertTrue(try window.performKeyEquivalent(with: keyEvent("\u{1b}", code: 53, in: window)))
+                case "commandPeriod": XCTAssertTrue(try window.performKeyEquivalent(with: keyEvent(".", code: 47, modifiers: .command, in: window)))
+                case "commandW": XCTAssertTrue(try window.performKeyEquivalent(with: keyEvent("w", code: 13, modifiers: .command, in: window)))
+                case "performClose": window.performClose(nil)
+                case "close": window.close()
+                default: window.orderOut(nil)
+                }
+                XCTAssertFalse(window.isVisible, action)
+                window.orderOut(nil)
+            }
+            await Task.yield()
+            XCTAssertEqual(results, [0], action)
+            XCTAssertEqual(closes, 1, action)
+            XCTAssertNil(retained, action)
+        }
+    }
+
     func testPropertiesAndDetailsDialogsAdaptWidthAndHeightAccuratelyAcrossPayloads() throws {
         // 1. Short 1-row CRC-32 checksum table stays compact horizontally and vertically.
         let crcDialog = szMakePropertiesDialogController(
@@ -1684,6 +1823,52 @@ final class ModalDialogControllerTests: XCTestCase {
         XCTAssertTrue(fieldValues.contains("7-Zip 26.00"))
     }
 
+    func testStandaloneDestinationPromptValidatesAndReturnsItsTargetWithAVisibleParent() async throws {
+        XCTAssertFalse(SZSettings.preferStandaloneDialogWindows)
+        let defaults = SZSharedUserDefaults.defaults
+        let historyKey = "FileManager.CopyMoveDestinationHistory"
+        let revealKey = SZSettingsKey.revealAfterTransfer.rawValue
+        let history = defaults.object(forKey: historyKey)
+        let reveal = defaults.object(forKey: revealKey)
+        SZSettings.preferStandaloneDialogWindows = true
+        defer {
+            SZSettings.preferStandaloneDialogWindows = false
+            defaults.set(history, forKey: historyKey)
+            defaults.set(reveal, forKey: revealKey)
+        }
+        let base = try makeTemporaryDirectory(named: "standalone-destination")
+        let parent = makeSheetParent()
+        defer { parent.close() }
+        let info = FileManagerOperationSourceInfo(summaryRows: [], location: base.path, isArchiveLocation: false,
+                                                  previewItems: ["payload.txt"], totalItemCount: 1)
+        let prompt = FileOperationDestinationPrompt(move: false, baseDirectoryURL: base, defaultPath: base.path, sourceInfo: info)
+        let timeout = Timer(fire: Date(timeIntervalSinceNow: 5), interval: 0, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                XCTFail("Destination validation did not complete in the modal loop")
+                NSApp.abortModal()
+            }
+        }
+        RunLoop.main.add(timeout, forMode: .modalPanel)
+        defer { timeout.invalidate() }
+        szAfterModalEvent {
+            guard let window = NSApp.modalWindow, let dialog = window.windowController as? SZModalDialogController else {
+                parent.attachedSheet?.cancelOperation(nil)
+                return XCTFail("Expected an application-modal destination form")
+            }
+            XCTAssertNil(parent.attachedSheet)
+            XCTAssertNil(window.sheetParent)
+            dialog.finish(withButtonIndex: 1)
+        }
+        let destination = await prompt.run(for: parent)
+        XCTAssertEqual(destination?.displayPath, szNormalizedDestinationDisplayPath(base.path))
+        XCTAssertNil(NSApp.modalWindow)
+        XCTAssertNil(parent.attachedSheet)
+
+        parent.orderOut(nil)
+        let hiddenResult = await prompt.run(for: parent)
+        XCTAssertNil(hiddenResult)
+    }
+
     func testCopyMoveAndArchiveDestinationsCancelWithoutWritesOrHistory() async throws {
         let base = try makeTemporaryDirectory(named: "destination-prompts")
         let parent = makeSheetParent()
@@ -1837,6 +2022,17 @@ final class ModalDialogControllerTests: XCTestCase {
             }
         }
         return nil
+    }
+}
+
+private final class RecordingSavePanel: NSSavePanel {
+    weak var sheetHost: NSWindow?
+
+    override func runModal() -> NSApplication.ModalResponse { .OK }
+
+    override func beginSheetModal(for window: NSWindow, completionHandler handler: @escaping (NSApplication.ModalResponse) -> Void) {
+        sheetHost = window
+        handler(.cancel)
     }
 }
 

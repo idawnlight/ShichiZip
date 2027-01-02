@@ -98,6 +98,7 @@ func szMakePropertiesDialogController(title: String,
     return SZModalDialogController(
         style: .informational,
         title: title,
+        closable: true,
         customIcon: icon,
         subtitleView: subtitleView,
         actions: [SZDialogAction(title: SZL10n.string("common.ok"), roles: [.default, .cancel])],
@@ -121,7 +122,7 @@ func szShowPropertiesDialog(title: String,
                                                       rows: rows,
                                                       copyText: copyText,
                                                       maxVisibleHeight: maxVisibleHeight)
-    controller.szBeginSheetOrRunModal(for: window) { _ in }
+    controller.szBeginSheetOrOrderFront(for: window)
 }
 
 @MainActor

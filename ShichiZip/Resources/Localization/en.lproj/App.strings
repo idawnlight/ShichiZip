@@ -213,6 +213,7 @@
 "app.settings.noDefaultApp" = "No default app";
 "app.settings.noMatchingFileTypes" = "No matching file types";
 "app.settings.openFinderQuickActionsSettings" = "Open Finder Quick Actions Settings";
+"app.settings.preferStandaloneDialogWindows" = "Open sheets and dialogs as standalone windows";
 "app.settings.preset" = "Preset";
 "app.settings.quickActionsDescription" = "Open the Finder Quick Actions page in System Settings and review whether %@'s Quick Actions are currently enabled.";
 "app.settings.quickActionsNote" = "Finder Quick Action enablement is managed by macOS in System Settings.";

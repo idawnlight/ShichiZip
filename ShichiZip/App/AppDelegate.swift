@@ -359,6 +359,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, FileManagerDocumentOpenRouti
                                                      licenseText: details,
                                                      detailsHeight: 280,
                                                      customIcon: appIcon)
-        controller.szBeginSheetOrRunModal(for: parentWindow) { _ in }
+        controller.szBeginSheetOrOrderFront(for: parentWindow)
     }
 }

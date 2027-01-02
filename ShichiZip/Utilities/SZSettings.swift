@@ -17,6 +17,7 @@ enum SZSettingsKey: String {
     case singleClickOpen = "SingleClick"
     case quitAfterLastWindowClosed = "QuitAfterLastWindowClosed"
     case rememberRecentArchives = "RememberRecentArchives"
+    case preferStandaloneDialogWindows = "PreferStandaloneDialogWindows"
     case excludeMacResourceFilesByDefault = "ExcludeMacResourceFilesByDefault"
     case excludeOfficeLockFilesByDefault = "ExcludeOfficeLockFilesByDefault"
     case moveArchiveToTrashAfterExtraction = "MoveArchiveToTrashAfterExtraction"
@@ -130,6 +131,11 @@ enum SZSettings {
     static var memLimitGB: Int {
         let v = defaults.integer(forKey: SZSettingsKey.memLimitGB.rawValue)
         return v > 0 ? v : 4
+    }
+
+    static var preferStandaloneDialogWindows: Bool {
+        get { bool(.preferStandaloneDialogWindows) }
+        set { set(newValue, for: .preferStandaloneDialogWindows) }
     }
 
     static var quickLookPreviewExpansionDepth: Int {

@@ -256,8 +256,46 @@ final class CompressDialogPreferencesTests: XCTestCase {
         }
     }
 
-    func testAdvancedOptionsOpensAndCommitsInsideTheApplicationModalLoop() async throws {
+    func testAdvancedOptionsUseAChildSheetByDefaultAndNestModallyWhenStandaloneIsPreferred() async throws {
+        XCTAssertFalse(SZSettings.preferStandaloneDialogWindows)
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        parent.isRestorable = false
+        parent.isReleasedWhenClosed = false
+        parent.makeKeyAndOrderFront(nil)
+        defer { parent.close() }
         let dialog = try CompressDialogController(sourceURLs: [makeSourceFile(named: "input")],
+                                                  selectionSummary: "1 file", preferenceDefaults: PreferencesStore())
+        let task = Task {
+            let result = await dialog.runModal(for: parent)
+            XCTAssertNil(result)
+        }
+        defer { task.cancel() }
+        let attached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "attachedSheet != nil"), object: parent)
+        await fulfillment(of: [attached], timeout: 2)
+        let owner = try XCTUnwrap(parent.attachedSheet)
+        dialog.showAdvancedOptions(nil)
+        let child = try XCTUnwrap(owner.attachedSheet)
+        XCTAssertTrue(child.sheetParent === owner)
+        dialog.showAdvancedOptions(nil)
+        XCTAssertEqual(owner.sheets.count, 1)
+        child.cancelOperation(nil)
+        owner.cancelOperation(nil)
+        await task.value
+        XCTAssertNil(parent.attachedSheet)
+
+        SZSettings.preferStandaloneDialogWindows = true
+        defer { SZSettings.preferStandaloneDialogWindows = false }
+        try await checkAdvancedOptionsInModalLoop(for: parent)
+    }
+
+    func testAdvancedOptionsOpensAndCommitsInsideTheApplicationModalLoop() async throws {
+        XCTAssertFalse(SZSettings.preferStandaloneDialogWindows)
+        try await checkAdvancedOptionsInModalLoop(for: nil)
+    }
+
+    private func checkAdvancedOptionsInModalLoop(for parent: NSWindow?) async throws {
+        let dialog = try CompressDialogController(sourceURLs: [makeSourceFile(named: "input.txt")],
                                                   selectionSummary: "1 file", preferenceDefaults: PreferencesStore())
         let timeout = Timer(fire: Date(timeIntervalSinceNow: 5), interval: 0, repeats: false) { _ in
             MainActor.assumeIsolated {
@@ -267,22 +305,37 @@ final class CompressDialogPreferencesTests: XCTestCase {
         }
         RunLoop.main.add(timeout, forMode: .modalPanel)
         defer { timeout.invalidate() }
-        RunLoop.main.perform(inModes: [.modalPanel]) {
-            MainActor.assumeIsolated {
-                guard let owner = NSApp.modalWindow, let form = owner.windowController as? SZModalDialogController else {
-                    XCTFail("Expected an application-modal form")
-                    NSApp.abortModal()
-                    return
-                }
-                defer { form.cancelModalPresentation() }
-                do {
-                    let root = try XCTUnwrap(owner.contentView)
-                    let button = try XCTUnwrap(view("compress.advancedOptions", in: root) as? NSButton)
-                    XCTAssertEqual(button.title, SZL10n.string("app.compress.advancedOptions"))
-                    for action in [1, 0, 0] {
-                        button.performClick(nil)
-                        let sheet = try XCTUnwrap(owner.attachedSheet)
-                        let controls = try XCTUnwrap(sheet.contentView)
+        szAfterModalEvent {
+            guard let owner = NSApp.modalWindow, let form = owner.windowController as? SZModalDialogController else {
+                parent?.attachedSheet?.cancelOperation(nil)
+                return XCTFail("Expected an application-modal form")
+            }
+            defer { form.cancelModalPresentation() }
+            XCTAssertNil(parent?.attachedSheet)
+            XCTAssertNil(owner.sheetParent)
+            guard let root = owner.contentView, let button = view("compress.advancedOptions", in: root) as? NSButton else {
+                return XCTFail("Missing advanced options button")
+            }
+            XCTAssertEqual(button.title, SZL10n.string("app.compress.advancedOptions"))
+            for action in [1, 0, 0] {
+                var opened = false
+                szAfterModalEvent {
+                    guard let child = NSApp.modalWindow, child !== owner,
+                          let advanced = child.windowController as? SZModalDialogController
+                    else {
+                        return XCTFail("Expected a nested application-modal dialog")
+                    }
+                    defer { advanced.cancelModalPresentation() }
+                    opened = true
+                    XCTAssertNil(child.sheetParent)
+                    XCTAssertNil(owner.attachedSheet)
+                    if action == 1 {
+                        let archivePath = dialog.contentController?.archivePath
+                        dialog.enableSingleFileFormats()
+                        XCTAssertEqual(dialog.contentController?.archivePath, archivePath)
+                    }
+                    do {
+                        let controls = try XCTUnwrap(child.contentView)
                         let title = try XCTUnwrap(view("modal.title", in: controls) as? NSTextField)
                         XCTAssertEqual(title.stringValue, SZL10n.strippingTrailingEllipsis(button.title))
                         XCTAssertFalse(title.stringValue.hasSuffix("…") || title.stringValue.hasSuffix("..."))
@@ -290,20 +343,23 @@ final class CompressDialogPreferencesTests: XCTestCase {
                         XCTAssertEqual(option.state, action == 1 ? .off : .on)
                         option.performClick(nil)
                         dialog.showAdvancedOptions(nil)
-                        XCTAssertEqual(owner.sheets.count, 1)
+                        XCTAssertTrue(NSApp.modalWindow === child)
                         let finish = try XCTUnwrap(view("modal.button.\(action)", in: controls) as? NSButton)
                         finish.performClick(nil)
-                        XCTAssertNil(owner.attachedSheet)
-                        XCTAssertTrue(NSApp.modalWindow === owner)
+                    } catch {
+                        XCTFail("Could not exercise advanced options: \(error)")
                     }
-                } catch {
-                    XCTFail("Could not exercise the advanced options sheet: \(error)")
                 }
+                button.performClick(nil)
+                XCTAssertTrue(opened)
+                XCTAssertNil(owner.attachedSheet)
+                XCTAssertTrue(NSApp.modalWindow === owner)
             }
         }
-        let result = await dialog.runModal(for: nil)
+        let result = await dialog.runModal(for: parent)
         XCTAssertNil(result)
         XCTAssertNil(dialog.contentController)
+        XCTAssertNil(NSApp.modalWindow)
     }
 
     func testUnknownExternalItemsDoNotBecomeZeroByteFiles() async throws {

@@ -9,6 +9,33 @@ import XCTest
 
 @MainActor
 final class SettingsObservationTests: XCTestCase {
+    func testStandaloneDialogsDefaultOffAndNotifyExistingBindings() {
+        let defaults = SZSharedUserDefaults.defaults
+        let key = SZSettingsKey.preferStandaloneDialogWindows.rawValue
+        XCTAssertEqual(key, "PreferStandaloneDialogWindows")
+        XCTAssertTrue(defaults.inMemory)
+        XCTAssertFalse(SZSettings.preferStandaloneDialogWindows)
+        defaults.removeObject(forKey: key)
+        defer { defaults.removeObject(forKey: key) }
+
+        let store = SettingsStore()
+        let binding = store.boolBinding(.preferStandaloneDialogWindows)
+        XCTAssertFalse(binding.wrappedValue)
+        let changes = track { _ = binding.wrappedValue }
+        let notifications = OSAllocatedUnfairLock(initialState: [String]())
+        let observer = NotificationCenter.default.addObserver(forName: .szSettingsDidChange, object: nil, queue: nil) { event in
+            if let key = event.userInfo?["key"] as? String { notifications.withLock { $0.append(key) } }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        binding.wrappedValue = true
+        XCTAssertTrue(SZSettings.preferStandaloneDialogWindows)
+        XCTAssertEqual(changes.withLock { $0 }, 1)
+        SZSettings.preferStandaloneDialogWindows = false
+        XCTAssertFalse(binding.wrappedValue)
+        XCTAssertEqual(notifications.withLock { $0 }, [key, key])
+    }
+
     func testSettingsEventInvalidatesComputedReadAndExistingBinding() {
         let center = NotificationCenter(), store = SettingsStore(notificationCenter: center)
         let binding = store.boolBinding(.showHiddenFiles)

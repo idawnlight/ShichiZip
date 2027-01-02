@@ -8,7 +8,7 @@ func szAfterModalEvent(_ body: @escaping @MainActor @Sendable () -> Void) {
 }
 
 @MainActor
-func szSheetParentWindow(_ window: NSWindow?) -> NSWindow? {
+func szAvailableDialogHost(_ window: NSWindow?) -> NSWindow? {
     guard let window, window.isVisible, window.attachedSheet == nil else { return nil }
     if let modal = window.windowController as? SZModalDialogController, modal.isClosingOrCompleted {
         return nil
@@ -17,6 +17,11 @@ func szSheetParentWindow(_ window: NSWindow?) -> NSWindow? {
         return nil
     }
     return window
+}
+
+@MainActor
+func szSheetParentWindow(_ window: NSWindow?) -> NSWindow? {
+    SZSettings.preferStandaloneDialogWindows ? nil : szAvailableDialogHost(window)
 }
 
 private func szErrorDetails(for error: NSError, includeTitle: Bool, includeReason: Bool) -> String {
@@ -130,7 +135,7 @@ extension SZModalDialogController {
     }
 
     fileprivate func presentOnHostWindow(_ window: NSWindow?) {
-        if let host = Self.messageHost(for: window) {
+        if !SZSettings.preferStandaloneDialogWindows, let host = Self.messageHost(for: window) {
             beginSheetModal(for: host) { _ in }
             return
         }
@@ -146,6 +151,14 @@ extension SZModalDialogController {
         }
 
         beginSheetModal(for: sheetParent, completionHandler: completionHandler)
+    }
+
+    func szBeginSheetOrOrderFront(for window: NSWindow?, completionHandler: @escaping Completion = { _ in }) {
+        if let sheetParent = szSheetParentWindow(window) {
+            beginSheetModal(for: sheetParent, completionHandler: completionHandler)
+        } else {
+            presentStandaloneWindow(completionHandler: completionHandler)
+        }
     }
 
     func modalResult(for window: NSWindow?) async -> Int {

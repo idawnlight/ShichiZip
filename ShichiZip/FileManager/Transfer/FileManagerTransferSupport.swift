@@ -1381,7 +1381,7 @@ final class FileOperationDestinationPrompt {
     }
 
     func run(for parentWindow: NSWindow?) async -> FileOperationDestinationTarget? {
-        guard let parentWindow = szSheetParentWindow(parentWindow) else { return nil }
+        guard let parentWindow = szAvailableDialogHost(parentWindow) else { return nil }
         let title = SZL10n.string(move ? "toolbar.move" : "toolbar.copy")
         let labelTitle = SZL10n.string(move ? "fileop.moveTo" : "fileop.copyTo")
         let historyEntries = FileOperationDestinationHistory.entries()
@@ -1495,17 +1495,9 @@ final class FileOperationDestinationPrompt {
             let separateFolder = folderControl?.value
             controller.setButtonEnabled(false, at: 1)
             browseButton.isEnabled = false
-            validationTask = Task { @MainActor [weak controller] in
-                let result = await Result {
-                    try await FileOperationDestinationResolver.resolveTarget(
-                        from: path.trimmingCharacters(in: .whitespacesAndNewlines),
-                        relativeTo: baseDirectoryURL,
-                        separateFolder: separateFolder,
-                        sourceURLs: sourceURLs,
-                    )
-                }
+            let finishValidation = { @MainActor [weak controller] (result: Result<FileOperationDestinationResolver.Resolution, Error>) in
                 validationTask = nil
-                guard !Task.isCancelled, let controller, !controller.isClosingOrCompleted else { return }
+                guard let controller, !controller.isClosingOrCompleted else { return }
                 controller.setButtonEnabled(true, at: 1)
                 browseButton.isEnabled = true
                 // Never accept an earlier probe if the user edited the path or split folder in the meantime.
@@ -1524,6 +1516,19 @@ final class FileOperationDestinationPrompt {
                 } catch {
                     szPresentError(error, for: controller.window)
                 }
+            }
+            // An application-modal run loop doesn't drain main-actor tasks. Deliver via its run-loop modes.
+            validationTask = Task.detached(priority: .userInitiated) {
+                let result = await Result {
+                    try await FileOperationDestinationResolver.resolveTarget(
+                        from: path.trimmingCharacters(in: .whitespacesAndNewlines),
+                        relativeTo: baseDirectoryURL,
+                        separateFolder: separateFolder,
+                        sourceURLs: sourceURLs,
+                    )
+                }
+                guard !Task.isCancelled else { return }
+                szAfterModalEvent { finishValidation(result) }
             }
             return false
         }

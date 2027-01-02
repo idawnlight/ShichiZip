@@ -213,6 +213,7 @@
 "app.settings.noDefaultApp" = "沒有預設 App";
 "app.settings.noMatchingFileTypes" = "沒有符合的檔案類型";
 "app.settings.openFinderQuickActionsSettings" = "開啟 Finder 快速動作設定";
+"app.settings.preferStandaloneDialogWindows" = "將表單與對話框作為獨立視窗開啟";
 "app.settings.preset" = "預設組合";
 "app.settings.quickActionsDescription" = "開啟「系統設定」中的 Finder 快速動作頁面，並檢查 %@ 的快速動作目前是否已啟用。";
 "app.settings.quickActionsNote" = "Finder 快速動作的啟用狀態由 macOS 在「系統設定」中管理。";

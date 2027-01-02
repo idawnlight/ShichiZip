@@ -370,8 +370,42 @@ final class OperationProgressModelTests: XCTestCase {
                                                   parentWindow: nil, deferredDisplay: false)
         presenter.start()
         defer { presenter.finishWithFailure() }
+        let window = try standaloneProgressWindow(for: presenter)
+        XCTAssertFalse(presenter.session.isCancellationRequested)
+        window.performClose(nil)
+        XCTAssertTrue(presenter.session.isCancellationRequested)
+    }
+
+    func testStandalonePreferenceKeepsProgressAndCompletionWarningsNonModalWithAParent() async throws {
+        XCTAssertFalse(SZSettings.preferStandaloneDialogWindows)
+        SZSettings.preferStandaloneDialogWindows = true
+        defer { SZSettings.preferStandaloneDialogWindows = false }
+        let parent = makeProgressParent()
+        defer { parent.close() }
+        let presenter = ArchiveOperationPresenter(operationTitle: "Copy", initialFileName: nil,
+                                                  parentWindow: parent, deferredDisplay: false)
+        presenter.start()
+        defer { presenter.finishWithFailure() }
+        let window = try standaloneProgressWindow(for: presenter)
+        XCTAssertNil(parent.attachedSheet)
+        presenter.session.report(SZArchiveUpdateIssue(stage: .read, path: "input", errorCode: Int32(EACCES), message: nil))
+        szAfterModalEvent {
+            XCTAssertTrue(presenter.model.isTerminalWarning)
+            XCTAssertTrue(window.isVisible)
+            XCTAssertNil(NSApp.modalWindow)
+            XCTAssertNil(parent.attachedSheet)
+            XCTAssertNil(window.sheetParent)
+            window.performClose(nil)
+        }
+        await presenter.finishSuccessfully(updateOutcome: nil)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertFalse(presenter.session.isCancellationRequested)
+    }
+
+    private func standaloneProgressWindow(for presenter: ArchiveOperationPresenter) throws -> NSWindow {
         let window = try XCTUnwrap(NSApp.windows.first { $0.delegate === presenter })
         XCTAssertTrue(window.isVisible)
+        XCTAssertNil(NSApp.modalWindow)
         XCTAssertNil(window.sheetParent)
         XCTAssertTrue(window.styleMask.contains([.titled, .closable]))
         XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
@@ -382,9 +416,7 @@ final class OperationProgressModelTests: XCTestCase {
         let closeFrame = close.convert(close.bounds, to: nil)
         XCTAssertFalse(closeFrame.isEmpty)
         XCTAssertFalse(closeFrame.intersects(content.convert(content.bounds, to: nil)))
-        XCTAssertFalse(presenter.session.isCancellationRequested)
-        window.performClose(nil)
-        XCTAssertTrue(presenter.session.isCancellationRequested)
+        return window
     }
 
     func testExternalSheetDismissalCancelsAndDoesNotReopenOnLateSnapshotsOrWarnings() async throws {
