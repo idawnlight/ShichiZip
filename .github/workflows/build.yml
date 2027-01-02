@@ -262,6 +262,8 @@ jobs:
         run: |
           derived_data_path="build/DerivedData/${{ matrix.scheme }}"
 
+          defaults write com.apple.dock autohide -bool true && killall Dock
+
           # Persist info/debug os_log entries so they survive until log show
           sudo log config --subsystem ee.dawn.ShichiZip --mode level:debug || true
           sudo log config --subsystem ee.dawn.ShichiZipZS --mode level:debug || true
