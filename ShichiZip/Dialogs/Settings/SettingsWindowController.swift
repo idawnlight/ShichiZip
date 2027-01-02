@@ -20,6 +20,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         // Enforce the root view's minimum size without adopting each page's ideal size.
         hostingController.sizingOptions = [.minSize]
         let window = NSWindow(contentViewController: hostingController)
+        if SZSharedUserDefaults.isTesting { window.isRestorable = false }
 
         window.title = SZL10n.string("settings.options")
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]

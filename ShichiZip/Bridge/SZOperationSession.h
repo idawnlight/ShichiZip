@@ -24,9 +24,27 @@ typedef NS_ENUM(NSInteger, SZOperationPhase) {
     SZOperationPhaseFinalizing,
 };
 
-typedef BOOL (^SZOperationPasswordRequestHandler)(NSString* title,
-    NSString* _Nullable message,
-    NSString* _Nullable initialValue,
+NS_SWIFT_SENDABLE
+@interface SZOperationPasswordRequest : NSObject
+
+- (instancetype)init NS_UNAVAILABLE;
+- (instancetype)initWithTitle:(NSString*)title
+                      message:(nullable NSString*)message
+                  archivePath:(nullable NSString*)archivePath
+                    entryPath:(nullable NSString*)entryPath
+                 initialValue:(nullable NSString*)initialValue
+            retryAfterFailure:(BOOL)retryAfterFailure NS_DESIGNATED_INITIALIZER;
+
+@property (nonatomic, copy, readonly) NSString* title;
+@property (nonatomic, copy, readonly, nullable) NSString* message;
+@property (nonatomic, copy, readonly, nullable) NSString* archivePath;
+@property (nonatomic, copy, readonly, nullable) NSString* entryPath;
+@property (nonatomic, copy, readonly, nullable) NSString* initialValue;
+@property (nonatomic, readonly, getter=isRetryAfterFailure) BOOL retryAfterFailure;
+
+@end
+
+typedef BOOL (^SZOperationPasswordRequestHandler)(SZOperationPasswordRequest* request,
     NSString* _Nullable* _Nullable password);
 
 typedef SZArchiveUpdateEncryption* _Nullable (^SZOperationUpdateEncryptionRequestHandler)(NSString* archivePath,
@@ -55,6 +73,21 @@ typedef SZMemoryLimitPromptResult* _Nullable (^SZOperationMemoryLimitRequestHand
     BOOL testMode,
     BOOL showRemember);
 
+NS_SWIFT_SENDABLE
+@interface SZFileComparisonItem : NSObject
+
+- (instancetype)init NS_UNAVAILABLE;
+- (instancetype)initWithPath:(NSString*)path
+                    sizeText:(nullable NSString*)sizeText
+                modifiedText:(nullable NSString*)modifiedText NS_DESIGNATED_INITIALIZER;
+
+@property (nonatomic, copy, readonly) NSString* path;
+@property (nonatomic, copy, readonly, nullable) NSString* sizeText;
+@property (nonatomic, copy, readonly, nullable) NSString* modifiedText;
+
+@end
+
+NS_SWIFT_SENDABLE
 @interface SZOperationChoiceRequest : NSObject
 
 - (instancetype)init NS_UNAVAILABLE;
@@ -63,7 +96,17 @@ typedef SZMemoryLimitPromptResult* _Nullable (^SZOperationMemoryLimitRequestHand
                       message:(nullable NSString*)message
                  buttonTitles:(NSArray<NSString*>*)buttonTitles
            defaultButtonIndex:(NSInteger)defaultButtonIndex
-            cancelButtonIndex:(NSInteger)cancelButtonIndex NS_DESIGNATED_INITIALIZER;
+            cancelButtonIndex:(NSInteger)cancelButtonIndex;
+- (instancetype)initWithStyle:(SZOperationPromptStyle)style
+                        title:(NSString*)title
+                      message:(nullable NSString*)message
+                 buttonTitles:(NSArray<NSString*>*)buttonTitles
+           defaultButtonIndex:(NSInteger)defaultButtonIndex
+            cancelButtonIndex:(NSInteger)cancelButtonIndex
+                 existingItem:(nullable SZFileComparisonItem*)existingItem
+              replacementItem:(nullable SZFileComparisonItem*)replacementItem
+    NS_SWIFT_NAME(init(style:title:message:buttonTitles:defaultButtonIndex:cancelButtonIndex:existingItem:replacementItem:))
+        NS_DESIGNATED_INITIALIZER;
 
 @property (nonatomic, readonly) SZOperationPromptStyle style;
 @property (nonatomic, copy, readonly) NSString* title;
@@ -71,6 +114,8 @@ typedef SZMemoryLimitPromptResult* _Nullable (^SZOperationMemoryLimitRequestHand
 @property (nonatomic, copy, readonly) NSArray<NSString*>* buttonTitles;
 @property (nonatomic, readonly) NSInteger defaultButtonIndex;
 @property (nonatomic, readonly) NSInteger cancelButtonIndex;
+@property (nonatomic, strong, readonly, nullable) SZFileComparisonItem* existingItem;
+@property (nonatomic, strong, readonly, nullable) SZFileComparisonItem* replacementItem;
 
 @end
 
@@ -134,6 +179,7 @@ typedef SZOperationSession* _Nonnull (^SZOperationSessionFactory)(void);
 - (void)reportFilesCompleted:(uint64_t)count;
 - (void)reportFilesTotal:(uint64_t)count;
 - (void)reportUpdateIssue:(SZArchiveUpdateIssue*)issue;
+- (void)clearIssues;
 - (BOOL)shouldCancel;
 - (void)requestCancel;
 - (void)clearCancellationRequest;
@@ -141,10 +187,8 @@ typedef SZOperationSession* _Nonnull (^SZOperationSessionFactory)(void);
 - (void)prepareForUserInteraction;
 - (void)finishUserInteraction;
 - (SZOperationSnapshot*)snapshot;
-- (BOOL)requestPasswordWithTitle:(NSString*)title
-                         message:(nullable NSString*)message
-                    initialValue:(nullable NSString*)initialValue
-                        password:(NSString* _Nullable* _Nullable)password;
+- (BOOL)requestPassword:(SZOperationPasswordRequest*)request
+               password:(NSString* _Nullable* _Nullable)password;
 - (NSInteger)requestChoice:(SZOperationChoiceRequest*)request;
 - (nullable SZArchiveUpdateEncryption*)requestUpdateEncryptionForArchive:(NSString*)archivePath
                                                        defaultEncryption:(SZEncryptionMethod)defaultEncryption;

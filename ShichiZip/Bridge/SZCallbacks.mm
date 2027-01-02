@@ -2,6 +2,9 @@
 
 #include "SZCallbacks.h"
 
+#include <algorithm>
+#include <climits>
+
 #import "../Utilities/SZObjCLog.h"
 
 static HRESULT SZHRESULTFromSystemError(DWORD systemError) {
@@ -56,7 +59,7 @@ void SZUpdateDiagnostics::AddFileError(SZArchiveUpdateIssueStage stage,
     SZOperationSession* session) {
     const HRESULT errorCode = SZHRESULTFromSystemError(systemError);
     Add(stage, fs2us(path), errorCode,
-        NWindows::NError::MyFormatMessage(errorCode), session);
+        ToU(SZFormatSystemErrorMessage(errorCode)), session);
 }
 
 void SZUpdateDiagnostics::AddFileError(SZArchiveUpdateIssueStage stage,
@@ -67,7 +70,7 @@ void SZUpdateDiagnostics::AddFileError(SZArchiveUpdateIssueStage stage,
     Add(stage,
         path ? UString(path) : UString(),
         resolvedError,
-        NWindows::NError::MyFormatMessage(resolvedError),
+        ToU(SZFormatSystemErrorMessage(resolvedError)),
         session);
 }
 
@@ -122,7 +125,7 @@ UString SZUpdateDiagnostics::MakeSummary() const {
         }
         UString detail = issue.Message;
         if (detail.IsEmpty() && issue.ErrorCode != S_OK) {
-            detail = NWindows::NError::MyFormatMessage(issue.ErrorCode);
+            detail = ToU(SZFormatSystemErrorMessage(issue.ErrorCode));
         }
         if (!detail.IsEmpty()) {
             if (!issue.Path.IsEmpty()) {
@@ -145,12 +148,13 @@ static void SZAppendErrorMessage(UString& storage, const UString& message) {
     storage += message;
 }
 
-static void SZAppendErrorMessage(UString& storage, NSString* message) {
-    if (!message || message.length == 0) {
-        return;
+static NSString* SZFormatBridgeLabelValue(NSString* label, NSString* value, NSString* _Nullable colonFormat) {
+    NSString* formattedLabel = label;
+    if (colonFormat && ![label hasSuffix:@":"] && ![label hasSuffix:@"："]) {
+        formattedLabel = [NSString stringWithFormat:colonFormat, label];
     }
-
-    SZAppendErrorMessage(storage, ToU(message));
+    BOOL fullWidthColon = [formattedLabel hasSuffix:@"："];
+    return [NSString stringWithFormat:fullWidthColon ? @"%@%@" : @"%@ %@", formattedLabel, value];
 }
 
 static NSString* SZBuildMemoryLimitFailureReason(uint32_t requiredGB,
@@ -158,21 +162,32 @@ static NSString* SZBuildMemoryLimitFailureReason(uint32_t requiredGB,
     NSString* archivePath,
     NSString* filePath,
     BOOL archiveSkipped) {
+    NSString* colonFormat = SZLocalizedStringIfPresent(@"app.labelColon", NO);
     NSMutableArray<NSString*>* lines = [NSMutableArray array];
     [lines addObject:SZLocalizedString(@"memory.requiresBigRAM")];
-    [lines addObject:[NSString stringWithFormat:@"%@: %u GB", SZLocalizedString(@"memory.requiredSize"), requiredGB]];
-    [lines addObject:[NSString stringWithFormat:@"%@: %u GB", SZLocalizedString(@"memory.allowedLimit"), currentLimitGB]];
-    [lines addObject:[NSString stringWithFormat:@"%@: %u GB", SZLocalizedString(@"memory.ramSize"), SZRoundUpByteCountToGB([NSProcessInfo processInfo].physicalMemory)]];
+    [lines addObject:SZFormatBridgeLabelValue(SZLocalizedString(@"memory.requiredSize"),
+                         [NSString stringWithFormat:@"%u GB", requiredGB], colonFormat)];
+    [lines addObject:SZFormatBridgeLabelValue(SZLocalizedString(@"memory.allowedLimit"),
+                         [NSString stringWithFormat:@"%u GB", currentLimitGB], colonFormat)];
+    [lines addObject:SZFormatBridgeLabelValue(SZLocalizedString(@"memory.ramSize"),
+                         [NSString stringWithFormat:@"%u GB", SZRoundUpByteCountToGB([NSProcessInfo processInfo].physicalMemory)], colonFormat)];
     if (archivePath.length > 0) {
-        [lines addObject:[NSString stringWithFormat:SZLocalizedString(@"app.fileManager.archiveTransfer.archive"), archivePath]];
+        [lines addObject:SZFormatBridgeLabelValue(SZLocalizedString(@"compress.archive"), archivePath, colonFormat)];
     }
     if (filePath.length > 0) {
-        [lines addObject:[NSString stringWithFormat:@"%@: %@", SZLocalizedString(@"menu.file"), filePath]];
+        [lines addObject:SZFormatBridgeLabelValue(SZLocalizedString(@"menu.file"), filePath, colonFormat)];
     }
     if (archiveSkipped) {
         [lines addObject:SZLocalizedString(@"memory.skipped")];
     }
     return [lines componentsJoinedByString:@"\n"];
+}
+
+static NSString* SZFormatFileSize(const UInt64* size) {
+    if (!size)
+        return nil;
+    return [NSByteCountFormatter stringFromByteCount:(long long)std::min(*size, (UInt64)LLONG_MAX)
+                                          countStyle:NSByteCountFormatterCountStyleFile];
 }
 
 static NSString* SZFormatFileTime(const FILETIME* ft) {
@@ -196,62 +211,49 @@ static NSString* SZFormatFileTime(const FILETIME* ft) {
 }
 
 // ============================================================
-// Extract error message builder (mirrors ExtractCallback.cpp SetExtractErrorMessage)
+// Extract error message builder
 // ============================================================
 
-static void SZBuildExtractErrorMessage(Int32 opRes, Int32 encrypted, const wchar_t* fileName, UString& s) {
-    s.Empty();
-
-    if (opRes == NArchive::NExtract::NOperationResult::kOK)
-        return;
-
+static UString SZExtractOperationResultReason(Int32 opRes) {
     switch (opRes) {
+    case NArchive::NExtract::NOperationResult::kOK:
+        return { };
     case NArchive::NExtract::NOperationResult::kUnsupportedMethod:
-        s += ToU(SZLocalizedString(@"error.unsupportedMethodGeneric"));
-        break;
+        return ToU(SZLocalizedString(@"error.unsupportedMethodGeneric"));
     case NArchive::NExtract::NOperationResult::kDataError:
-        s += ToU(SZLocalizedString(@"error.dataErrorGeneric"));
-        break;
+        return ToU(SZLocalizedString(@"error.dataErrorGeneric"));
     case NArchive::NExtract::NOperationResult::kCRCError:
-        s += ToU(SZLocalizedString(@"error.crcFailedGeneric"));
-        break;
+        return ToU(SZLocalizedString(@"error.crcFailedGeneric"));
     case NArchive::NExtract::NOperationResult::kUnavailable:
-        s += ToU(SZLocalizedString(@"error.unavailableData"));
-        break;
+        return ToU(SZLocalizedString(@"error.unavailableData"));
     case NArchive::NExtract::NOperationResult::kUnexpectedEnd:
-        s += ToU(SZLocalizedString(@"error.unexpectedEnd"));
-        break;
+        return ToU(SZLocalizedString(@"error.unexpectedEnd"));
     case NArchive::NExtract::NOperationResult::kDataAfterEnd:
-        s += ToU(SZLocalizedString(@"error.dataAfterPayload"));
-        break;
+        return ToU(SZLocalizedString(@"error.dataAfterPayload"));
     case NArchive::NExtract::NOperationResult::kIsNotArc:
-        s += ToU(SZLocalizedString(@"error.isNotArchive"));
-        break;
+        return ToU(SZLocalizedString(@"error.isNotArchive"));
     case NArchive::NExtract::NOperationResult::kHeadersError:
-        s += ToU(SZLocalizedString(@"error.headersError"));
-        break;
+        return ToU(SZLocalizedString(@"error.headersError"));
     case NArchive::NExtract::NOperationResult::kWrongPassword:
-        s += ToU(SZLocalizedString(@"error.wrongPasswordGeneric"));
-        break;
-    default:
-        s += ToU(SZLocalizedString(@"app.archive.error.errorNumberPrefix"));
-        s.Add_UInt32((UInt32)opRes);
-        break;
+        return ToU(SZLocalizedString(@"error.wrongPasswordGeneric"));
+    default: {
+        UString reason = ToU(SZLocalizedString(@"app.archive.error.errorNumberPrefix"));
+        reason.Add_UInt32((UInt32)opRes);
+        return reason;
     }
-
-    if (encrypted && opRes != NArchive::NExtract::NOperationResult::kWrongPassword) {
-        s += " : ";
-        s += ToU(SZLocalizedString(@"error.wrongPassword"));
-    }
-
-    if (fileName && fileName[0] != 0) {
-        s += " : ";
-        s += fileName;
     }
 }
 
-void SetExtractErrorMessage(Int32 opRes, Int32 encrypted, const wchar_t* fileName, UString& s) {
-    SZBuildExtractErrorMessage(opRes, encrypted, fileName, s);
+static void SZAppendExtractErrorPath(UString& message, const wchar_t* fileName) {
+    if (!message.IsEmpty() && fileName && fileName[0] != 0) {
+        message += " : ";
+        message += fileName;
+    }
+}
+
+void SetExtractErrorMessage(Int32 opRes, Int32 /* encrypted */, const wchar_t* fileName, UString& s) {
+    s = SZExtractOperationResultReason(opRes);
+    SZAppendExtractErrorPath(s, fileName);
 }
 
 static inline HRESULT SZAgentCheckBreak(SZOperationSession* session) {
@@ -278,6 +280,7 @@ static void SZReportAgentCurrentPath(SZOperationSession* session,
 SZOpenCallbackUI::SZOpenCallbackUI()
     : PasswordIsDefined(false)
     , PasswordWasAsked(false)
+    , RetryAfterWrongPassword(false)
     , TotalValue(0)
     , HasTotalValue(false)
     , UsesBytesProgress(false)
@@ -412,41 +415,26 @@ Z7_COM7F_IMF(SZFolderExtractCallback::AskOverwrite(
         return S_OK;
     case SZOverwriteModeAsk:
     default: {
-        __block Int32 result = NOverwriteAnswer::kYes;
-        NSString* existStr = existName ? ToNS(UString(existName)) : @"";
-        NSString* newStr = newName ? ToNS(UString(newName)) : @"";
-
-        NSMutableString* info = [NSMutableString string];
-        [info appendFormat:@"%@:\n%@", SZLocalizedString(@"replace.wouldYouLike"), existStr];
-        if (existSize) {
-            [info appendFormat:@"\n%@: %@", SZLocalizedString(@"column.size"),
-                [NSByteCountFormatter stringFromByteCount:(long long)*existSize
-                                               countStyle:NSByteCountFormatterCountStyleFile]];
-        }
-        NSString* existDateStr = SZFormatFileTime(existTime);
-        if (existDateStr) {
-            [info appendFormat:@"\n%@: %@", SZLocalizedString(@"column.modified"), existDateStr];
-        }
-        [info appendFormat:@"\n\n%@\n%@", SZLocalizedString(@"replace.withThisOne"), newStr];
-        if (newSize) {
-            [info appendFormat:@"\n%@: %@", SZLocalizedString(@"column.size"),
-                [NSByteCountFormatter stringFromByteCount:(long long)*newSize
-                                               countStyle:NSByteCountFormatterCountStyleFile]];
-        }
-        NSString* newDateStr = SZFormatFileTime(newTime);
-        if (newDateStr) {
-            [info appendFormat:@"\n%@: %@", SZLocalizedString(@"column.modified"), newDateStr];
-        }
-
+        Int32 result;
         NSInteger choice = 5;
         if (Session) {
+            SZFileComparisonItem* existing = [[SZFileComparisonItem alloc]
+                initWithPath:existName ? ToNS(UString(existName)) : @""
+                    sizeText:SZFormatFileSize(existSize)
+                modifiedText:SZFormatFileTime(existTime)];
+            SZFileComparisonItem* replacement = [[SZFileComparisonItem alloc]
+                initWithPath:newName ? ToNS(UString(newName)) : @""
+                    sizeText:SZFormatFileSize(newSize)
+                modifiedText:SZFormatFileTime(newTime)];
             SZOperationChoiceRequest* request = [[SZOperationChoiceRequest alloc]
                      initWithStyle:SZOperationPromptStyleWarning
                              title:SZLocalizedString(@"replace.confirmTitle")
-                           message:info
+                           message:nil
                       buttonTitles:@[ SZLocalizedString(@"common.yes"), SZLocalizedString(@"common.yesToAll"), SZLocalizedString(@"common.no"), SZLocalizedString(@"common.noToAll"), SZLocalizedString(@"replace.autoRename"), SZLocalizedString(@"common.cancel") ]
                 defaultButtonIndex:0
-                 cancelButtonIndex:5];
+                 cancelButtonIndex:5
+                      existingItem:existing
+                   replacementItem:replacement];
             choice = [Session requestChoice:request];
         }
         if (choice == 0)
@@ -499,26 +487,31 @@ Z7_COM7F_IMF(SZFolderExtractCallback::PrepareOperation(const wchar_t* name, Int3
 
 Z7_COM7F_IMF(SZFolderExtractCallback::MessageError(const wchar_t* message)) {
     NumErrors++;
-    if (message) {
-        UString extractedMessage(message);
+    if (message && message[0] != 0) {
+        const UString extractedMessage(message);
+        Diagnostics.Add(IssueStage(), CurrentFilePath, E_FAIL, extractedMessage, Session);
         SZAppendErrorMessage(LastErrorMessage, extractedMessage);
         SZLogError(@"ShichiZip", @"Extract error: %@", ToNS(extractedMessage));
     }
     return S_OK;
 }
 
-Z7_COM7F_IMF(SZFolderExtractCallback::SetOperationResult(Int32 opRes, Int32 encrypted)) {
+void SZFolderExtractCallback::RecordOperationError(Int32 opRes, const UString& path) {
+    NumErrors++;
+    UString reason = SZExtractOperationResultReason(opRes);
+    Diagnostics.Add(IssueStage(), path, E_FAIL, reason, Session);
+    SZAppendExtractErrorPath(reason, path);
+    SZAppendErrorMessage(LastErrorMessage, reason);
+}
+
+Z7_COM7F_IMF(SZFolderExtractCallback::SetOperationResult(Int32 opRes, Int32 /* encrypted */)) {
     if (opRes != NArchive::NExtract::NOperationResult::kOK) {
-        NumErrors++;
+        RecordOperationError(opRes, CurrentFilePath);
 
-        UString errorMessage;
-        SZBuildExtractErrorMessage(opRes, encrypted, CurrentFilePath, errorMessage);
-        SZAppendErrorMessage(LastErrorMessage, errorMessage);
-
-        if (opRes == NArchive::NExtract::NOperationResult::kWrongPassword || (encrypted && opRes == NArchive::NExtract::NOperationResult::kCRCError) || (encrypted && opRes == NArchive::NExtract::NOperationResult::kDataError)) {
+        if (opRes == NArchive::NExtract::NOperationResult::kWrongPassword) {
             PasswordWasWrong = true;
             PasswordIsDefined = false;
-            Password.Empty();
+            Password.Wipe_and_Empty();
         }
     }
     if (!IsFolder) {
@@ -532,12 +525,9 @@ Z7_COM7F_IMF(SZFolderExtractCallback::SetOperationResult(Int32 opRes, Int32 encr
     return S_OK;
 }
 
-Z7_COM7F_IMF(SZFolderExtractCallback::ReportExtractResult(Int32 opRes, Int32 encrypted, const wchar_t* name)) {
+Z7_COM7F_IMF(SZFolderExtractCallback::ReportExtractResult(Int32 opRes, Int32 /* encrypted */, const wchar_t* name)) {
     if (opRes != NArchive::NExtract::NOperationResult::kOK) {
-        NumErrors++;
-        UString errorMessage;
-        SZBuildExtractErrorMessage(opRes, encrypted, name, errorMessage);
-        SZAppendErrorMessage(LastErrorMessage, errorMessage);
+        RecordOperationError(opRes, name ? UString(name) : UString());
     }
     return S_OK;
 }
@@ -552,7 +542,8 @@ Z7_COM7F_IMF(SZFolderExtractCallback::CryptoGetTextPassword(BSTR* pw)) {
         HRESULT hr = SZRequestOperationPassword(Session,
             Password,
             PasswordIsDefined,
-            ToNS(ArchivePath));
+            ToNS(ArchivePath),
+            RetryAfterWrongPassword);
         if (hr != S_OK)
             return hr;
     }
@@ -651,7 +642,10 @@ Z7_COM7F_IMF(SZFolderExtractCallback::RequestMemoryUse(
             archivePath,
             filePath,
             archiveSkipped);
-        SZAppendErrorMessage(LastErrorMessage, failureReason);
+        const UString reason = ToU(failureReason);
+        Diagnostics.Add(IssueStage(), filePath.length > 0 ? ToU(filePath) : CurrentFilePath,
+            E_OUTOFMEMORY, reason, Session);
+        SZAppendErrorMessage(LastErrorMessage, reason);
         NumErrors++;
         SZLogError(@"ShichiZip", @"%@", failureReason);
     }

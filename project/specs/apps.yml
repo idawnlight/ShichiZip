@@ -103,6 +103,7 @@ targets:
     platform: macOS
     sources:
       - path: ../../ShichiZipUITests
+      - path: ../../ShichiZipTests/ZipFixtureRecord.swift
     dependencies:
       - target: ShichiZip
       - sdk: AppIntents.framework
@@ -145,6 +146,7 @@ targets:
     platform: macOS
     sources:
       - path: ../../ShichiZipUITests
+      - path: ../../ShichiZipTests/ZipFixtureRecord.swift
     dependencies:
       - target: ShichiZipZS
       - sdk: AppIntents.framework

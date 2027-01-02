@@ -26,7 +26,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
         {
             self.ownerWindow = ownerWindow
             self.pathField = pathField
-            self.baseDirectory = baseDirectory.standardizedFileURL
+            self.baseDirectory = baseDirectory
             self.defaultFileNameProvider = defaultFileNameProvider
         }
 
@@ -45,21 +45,10 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
         }
 
         private func suggestedDirectoryURL() -> URL {
-            guard let pathField else {
-                return baseDirectory
-            }
-
-            let currentValue = pathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !currentValue.isEmpty else {
-                return baseDirectory
-            }
-
-            let standardizedURL = szStandardizedFileURL(fromUserPath: currentValue,
-                                                        relativeTo: baseDirectory)
-            if let itemKind = FileManager.default.szExistingItemKind(at: standardizedURL) {
-                return itemKind == .directory ? standardizedURL : standardizedURL.deletingLastPathComponent()
-            }
-            return standardizedURL.deletingLastPathComponent()
+            DialogLayout.existingAncestorDirectoryURL(
+                for: pathField?.stringValue ?? "",
+                relativeTo: baseDirectory,
+            )
         }
 
         private func suggestedFileName() -> String {
@@ -72,12 +61,17 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
                 return defaultFileNameProvider()
             }
 
-            let expandedPath = NSString(string: currentValue).expandingTildeInPath
-            return URL(fileURLWithPath: expandedPath).lastPathComponent
+            return URL(filePath: currentValue, directoryHint: .notDirectory).lastPathComponent
         }
     }
 
     private static let knownArchiveExtensions: Set<String> = ["7z", "zip", "tar", "gz", "gzip", "bz2", "bzip2", "xz", "wim", "zst", "zstd", "br", "brotli", "liz", "lz4", "lz5", "exe"]
+    private static let bundledWindowsSfxAvailable: Bool = Bundle.main.url(forResource: "7z", withExtension: "sfx") != nil
+    private static let cachedThreadChoices: [String] = {
+        let processorCount = max(1, ProcessInfo.processInfo.processorCount)
+        let upperBound = min(max(processorCount * 2, 16), 1 << 14)
+        return (1 ... upperBound).map(String.init)
+    }()
 
     private struct ResolvedFormatConfiguration {
         let method: MethodOption?
@@ -92,11 +86,12 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
 
     private let sourceURLs: [URL]
     private let baseDirectory: URL
-    private let messageText: String?
-    private let suggestedBaseName: String
-    private let preferenceDefaults: UserDefaults
+    private let precomputedSelectionSummary: String?
+    private var suggestedBaseName: String
+    private let preferenceDefaults: PreferencesStore
+    let archivePathHistory: PathHistoryStore
     let supportedFormatInfoByName: [String: SZFormatInfo]
-    private let availableFormats: [FormatOption]
+    private var availableFormats: [FormatOption]
     private let hasStoredAdvancedPreferences: Bool
 
     private var archivePathPicker: ArchivePathPicker?
@@ -119,28 +114,28 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
                                                             timePrecision: AdvancedTimePrecisionState(isSet: false,
                                                                                                       value: .automatic))
     private var advancedOptionsWereCustomized = false
-    private var isPresentingAdvancedOptions = false
 
     init(sourceURLs: [URL],
          baseDirectory: URL? = nil,
-         message: String? = nil,
-         preferenceDefaults: UserDefaults = SZSharedUserDefaults.defaults)
+         selectionSummary: String? = nil,
+         singleSourceIsDirectory: Bool? = nil,
+         preferenceDefaults: PreferencesStore = SZSharedUserDefaults.defaults)
     {
-        let normalizedSourceURLs = sourceURLs.map(\.standardizedFileURL)
-        let resolvedBaseDirectory = (baseDirectory ?? Self.suggestedBaseDirectory(for: normalizedSourceURLs)).standardizedFileURL
+        let resolvedBaseDirectory = baseDirectory ?? Self.suggestedBaseDirectory(for: sourceURLs)
+        let isSingleFile = sourceURLs.count == 1 && singleSourceIsDirectory == false
         let supportedFormatInfoByName = Self.makeSupportedFormatInfoByName()
 
-        self.sourceURLs = normalizedSourceURLs
+        self.sourceURLs = sourceURLs
         self.baseDirectory = resolvedBaseDirectory
+        precomputedSelectionSummary = selectionSummary
         self.preferenceDefaults = preferenceDefaults
-        suggestedBaseName = Self.suggestedArchiveBaseName(for: normalizedSourceURLs,
-                                                          baseDirectory: resolvedBaseDirectory)
+        archivePathHistory = PathHistoryStore(defaults: preferenceDefaults, entriesKey: "FileManager.CompressArchivePathHistory")
+        suggestedBaseName = Self.suggestedArchiveBaseName(for: sourceURLs, baseDirectory: resolvedBaseDirectory,
+                                                          isSingleFile: isSingleFile)
         self.supportedFormatInfoByName = supportedFormatInfoByName
         availableFormats = Self.makeAvailableFormats(supportedFormatInfoByName: supportedFormatInfoByName,
-                                                     sourceURLs: normalizedSourceURLs)
+                                                     isSingleFile: isSingleFile)
         hasStoredAdvancedPreferences = DialogPreferences.hasStoredAdvancedOptions(defaults: preferenceDefaults)
-        messageText = message ?? Self.defaultMessage(for: normalizedSourceURLs,
-                                                     baseDirectory: resolvedBaseDirectory)
 
         super.init()
     }
@@ -151,10 +146,6 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
         let contentController = CompressDialogContentController(owner: self,
                                                                 initialState: initialState,
                                                                 availableFormats: availableFormats)
-        { [weak self] in
-            self?.refreshOptionAvailability()
-        }
-
         self.contentController = contentController
         advancedOptionsState = initialState.advancedOptions
         advancedOptionsWereCustomized = hasStoredAdvancedPreferences
@@ -166,8 +157,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
                                       preferredDictionarySize: initialState.dictionarySize,
                                       preferredWordSize: initialState.wordSize,
                                       preferredEncryption: initialState.encryption)
-        updatePasswordVisibilityUI()
-        refreshOptionAvailability()
+        contentController.updatePasswordVisibilityUI()
         return contentController
     }
 
@@ -175,8 +165,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
         guard let contentController else {
             preconditionFailure("prepareContentController() must be called before committing selection.")
         }
-        contentController.updateStateFromControls(advancedOptions: advancedOptionsState)
-        let state = contentController.state
+        let state = contentController.currentState(advancedOptions: advancedOptionsState)
         let result = try makeResultBuilder().build(from: state)
         recordPreferences(from: state)
         return result
@@ -188,7 +177,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
                                  pathMode: state.pathMode,
                                  openSharedFiles: state.openSharedFiles,
                                  deleteAfterCompression: state.deleteAfterCompression,
-                                 encryptNames: state.encryptNames,
+                                 encryptNames: state.desiredEncryptFileNames,
                                  showPassword: state.showPassword,
                                  memoryUsage: state.memoryUsageSpec,
                                  defaults: preferenceDefaults)
@@ -210,8 +199,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
 
     func runModal(for parentWindow: NSWindow?) async -> CompressDialogResult? {
         guard !availableFormats.isEmpty else {
-            szPresentMessage(title: "No Archive Formats Available",
-                             message: "7-Zip did not report any writable archive formats.",
+            szPresentMessage(title: SZL10n.string("app.archive.error.failedToInitCodecs"),
                              style: .warning,
                              for: parentWindow)
             return nil
@@ -222,19 +210,36 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
 
         do {
             let contentController = prepareContentController()
+            let selectionSummary = precomputedSelectionSummary
+                ?? DialogLayout.synchronousSelectionSummary(for: sourceURLs)
+            let subtitle = CompressDialogLayout.makeSubtitleRow(sourcePath: baseDirectory.path,
+                                                                selectionSummary: selectionSummary,
+                                                                width: contentController.preferredContentWidth)
 
-            let controller = SZModalDialogController(style: .informational,
+            let controller = SZModalDialogController(style: .form,
                                                      title: SZL10n.string("compress.title"),
-                                                     message: messageText,
+                                                     subtitleView: subtitle.view,
                                                      actions: [
                                                          SZDialogAction(title: SZL10n.string("common.cancel"),
                                                                         roles: .cancel),
-                                                         SZDialogAction(title: SZL10n.string("common.ok"),
+                                                         SZDialogAction(title: SZL10n.string("toolbar.add"),
                                                                         roles: .default),
                                                      ],
                                                      accessoryView: contentController.accessoryView,
+                                                     footerAccessoryView: contentController.footerAccessoryView,
                                                      preferredFirstResponder: contentController.preferredFirstResponder)
             currentDialogWindow = controller.window
+            let detailsTask: Task<Void, Never>? = if precomputedSelectionSummary == nil, let summary = subtitle.summary {
+                DialogLayout.loadSelectionDetails(for: sourceURLs) { [weak self, weak summary] details in
+                    guard let details, let summary else { return }
+                    summary.stringValue = DialogLayout.selectionSummary(details)
+                    if details.fileCount == 1, details.folderCount == 0 {
+                        self?.enableSingleFileFormats()
+                    }
+                }
+            } else {
+                nil
+            }
 
             let picker = ArchivePathPicker(ownerWindow: controller.window,
                                            pathField: contentController.archivePathField,
@@ -255,12 +260,11 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
                     return false
                 }
 
-                contentController.updateStateFromControls(advancedOptions: advancedOptionsState)
-                let state = contentController.state
+                let state = contentController.currentState(advancedOptions: advancedOptionsState)
 
                 do {
                     let result = try resultBuilder.build(from: state)
-                    ArchivePathHistory.record(result.archiveURL.path)
+                    archivePathHistory.record(result.archiveURL.path)
                     recordPreferences(from: state)
                     validationContext.result = result
                     return true
@@ -271,6 +275,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
             }
 
             defer {
+                detailsTask?.cancel()
                 controller.shouldFinishHandler = nil
                 archivePathPicker = nil
                 currentDialogWindow = nil
@@ -285,11 +290,42 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
         }
     }
 
+    /// A nested application-modal dialog blocks the form without appearing in attachedSheet.
+    private var isBlockedByModalWindow: Bool {
+        guard let currentDialogWindow, let modal = NSApp.modalWindow else { return false }
+        return modal !== currentDialogWindow
+    }
+
+    /// Unknown sources start with the multi-item formats and an unstripped name.
+    /// Only adopt the single-file defaults if the user hasn't started editing them.
+    func enableSingleFileFormats() {
+        guard let contentController, let format = selectedFormatOption() else { return }
+        let initial = contentController.initialState
+        let usesDefaults = currentDialogWindow?.attachedSheet == nil && !isBlockedByModalWindow
+            && contentController.currentState(advancedOptions: advancedOptionsState) == initial
+        suggestedBaseName = Self.suggestedArchiveBaseName(for: sourceURLs, baseDirectory: baseDirectory,
+                                                          isSingleFile: true)
+        availableFormats = Self.makeAvailableFormats(supportedFormatInfoByName: supportedFormatInfoByName,
+                                                     isSingleFile: true)
+        let selectedName = if usesDefaults {
+            DialogPreferences.format(defaultValue: initial.formatName,
+                                     allowedValues: availableFormats.map(\.codecName), defaults: preferenceDefaults)
+        } else {
+            format.codecName
+        }
+        contentController.setAvailableFormats(availableFormats, selecting: selectedName)
+        if usesDefaults {
+            contentController.setArchivePath(defaultArchiveURL(for: selectedName).path)
+            if selectedName != format.codecName { formatChanged(nil) }
+        }
+    }
+
     private func makeResultBuilder() -> CompressDialogResultBuilder {
         CompressDialogResultBuilder(
             supportsSFX: { [self] format, method in
                 supportsSFX(for: format, method: method)
             },
+            hasBundledSFX: Self.hasBundledWindowsSfxModule,
             resolveArchiveURL: { [self] archivePath, format, createSFX in
                 try resolveArchiveURL(from: archivePath,
                                       format: format,
@@ -329,7 +365,8 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
         }
 
         if contentController?.isThreadField(comboBox) == true {
-            refreshCompressionEstimateSummary()
+            // AppKit posts the selection notification before replacing the editor's text.
+            szAfterModalEvent { [weak self] in self?.refreshCompressionEstimateSummary() }
             return
         }
 
@@ -377,12 +414,21 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
     }
 
     @objc func showPasswordToggled(_: Any?) {
-        updatePasswordVisibilityUI()
-        refreshOptionAvailability()
+        contentController?.updatePasswordVisibilityUI()
+    }
+
+    @objc func encryptNamesToggled(_ sender: NSButton) {
+        contentController?.desiredEncryptFileNames = sender.state == .on
     }
 
     @objc func compressionSettingsChanged(_: Any?) {
-        refreshOptionAvailability()
+        contentController?.refreshCompressionSettings(dependencies: makeContentRefreshDependencies())
+    }
+
+    @objc func levelSliderChanged(_: Any?) {
+        if contentController?.applyLevelSliderSelection() == true {
+            contentController?.refreshCompressionSettings(dependencies: makeContentRefreshDependencies())
+        }
     }
 
     @objc func createSFXToggled(_: Any?) {
@@ -391,29 +437,12 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
     }
 
     @objc func showAdvancedOptions(_: Any?) {
-        Task { @MainActor [weak self] in
-            guard let self,
-                  !isPresentingAdvancedOptions,
-                  let format = selectedFormatOption()
-            else {
-                return
-            }
-
-            isPresentingAdvancedOptions = true
-            defer { isPresentingAdvancedOptions = false }
-
-            let method = selectedMethodOption()
-            let initialState = effectiveAdvancedOptions(for: format,
-                                                        method: method,
-                                                        baseState: advancedOptionsState).state
-            let presenter = makeAdvancedOptionsPresenter()
-            guard let updatedState = await presenter.run(for: format,
-                                                         method: method,
-                                                         initialState: initialState)
-            else {
-                return
-            }
-
+        guard !isBlockedByModalWindow, let parent = szAvailableDialogHost(currentDialogWindow),
+              let format = selectedFormatOption() else { return }
+        makeAdvancedOptionsPresenter().present(on: parent, for: format,
+                                               method: selectedMethodOption(), initialState: advancedOptionsState)
+        { [weak self] updatedState in
+            guard let self else { return }
             advancedOptionsState = updatedState
             advancedOptionsWereCustomized = true
             refreshAdvancedOptionsSummary()
@@ -422,7 +451,6 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
 
     private func makeAdvancedOptionsPresenter() -> CompressDialogAdvancedOptionsPresenter {
         CompressDialogAdvancedOptionsPresenter(
-            parentWindow: currentDialogWindow,
             baseAdvancedOptionsCapabilities: { [self] format, methodName in
                 baseAdvancedOptionsCapabilities(for: format,
                                                 methodName: methodName)
@@ -605,7 +633,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
                                    encryption: configuration.encryption,
                                    password: "",
                                    confirmation: "",
-                                   encryptNames: DialogPreferences.encryptNames(defaults: preferenceDefaults),
+                                   desiredEncryptFileNames: DialogPreferences.encryptNames(defaults: preferenceDefaults),
                                    createSFX: false,
                                    excludeMacResourceFiles: SZSettings.bool(.excludeMacResourceFilesByDefault),
                                    excludeOfficeLockFiles: SZSettings.bool(.excludeOfficeLockFilesByDefault),
@@ -627,22 +655,16 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
 
         if format.codecName == "zip" {
             guard password.canBeConverted(to: .ascii) else {
-                throw NSError(domain: NSCocoaErrorDomain,
-                              code: NSUserCancelledError,
-                              userInfo: [NSLocalizedDescriptionKey: SZL10n.string("password.useAscii")])
+                throw CompressDialogValidationError(message: SZL10n.string("password.useAscii"))
             }
 
             if encryption == .AES256, password.utf8.count > 99 {
-                throw NSError(domain: NSCocoaErrorDomain,
-                              code: NSUserCancelledError,
-                              userInfo: [NSLocalizedDescriptionKey: SZL10n.string("password.tooLong")])
+                throw CompressDialogValidationError(message: SZL10n.string("password.tooLong"))
             }
         }
 
         guard password == confirmation else {
-            throw NSError(domain: NSCocoaErrorDomain,
-                          code: NSUserCancelledError,
-                          userInfo: [NSLocalizedDescriptionKey: SZL10n.string("password.passwordsMismatch")])
+            throw CompressDialogValidationError(message: SZL10n.string("password.passwordsMismatch"))
         }
 
         return password
@@ -655,9 +677,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
         }
 
         guard let value = UInt32(trimmed), value > 0 else {
-            throw NSError(domain: NSCocoaErrorDomain,
-                          code: NSUserCancelledError,
-                          userInfo: [NSLocalizedDescriptionKey: "Thread count must be a positive number or Auto."])
+            throw CompressDialogValidationError(message: SZL10n.string("app.compress.error.invalidThreadCount"))
         }
 
         return value
@@ -672,24 +692,24 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
                                                    format: format,
                                                    createSFX: createSFX)
         let standardizedURL = szStandardizedFileURL(fromUserPath: normalizedPath,
-                                                    relativeTo: baseDirectory)
+                                                    relativeTo: baseDirectory,
+                                                    directoryHint: .notDirectory)
         guard !standardizedURL.lastPathComponent.isEmpty else {
-            throw NSError(domain: NSCocoaErrorDomain,
-                          code: NSUserCancelledError,
-                          userInfo: [NSLocalizedDescriptionKey: "Enter an archive path."])
+            throw CompressDialogValidationError(message: SZL10n.string("app.compress.error.enterArchivePath"))
         }
 
         let parentDirectory = standardizedURL.deletingLastPathComponent()
-        guard FileManager.default.szDirectoryExists(at: parentDirectory) else {
-            throw NSError(domain: NSCocoaErrorDomain,
-                          code: NSUserCancelledError,
-                          userInfo: [NSLocalizedDescriptionKey: "The destination folder does not exist."])
+        switch FileManager.default.szExistingItemKind(at: parentDirectory) {
+        case nil:
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: parentDirectory.path])
+        case .nonDirectory:
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTDIR), userInfo: [NSFilePathErrorKey: parentDirectory.path])
+        case .directory:
+            break
         }
 
         if FileManager.default.szDirectoryExists(at: standardizedURL) {
-            throw NSError(domain: NSCocoaErrorDomain,
-                          code: NSUserCancelledError,
-                          userInfo: [NSLocalizedDescriptionKey: "The archive path points to an existing folder."])
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EISDIR), userInfo: [NSFilePathErrorKey: standardizedURL.path])
         }
 
         return standardizedURL
@@ -702,23 +722,25 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
         let trimmedPath = archivePath.isEmpty
             ? defaultArchiveURL(for: format.codecName, createSFX: createSFX).path
             : archivePath
-        let pathNSString = NSString(string: trimmedPath)
-        let existingExtension = pathNSString.pathExtension.lowercased()
         let targetExtension = archiveExtension(for: format, createSFX: createSFX)
-
-        if existingExtension.isEmpty {
-            return trimmedPath + ".\(targetExtension)"
+        let nameStart = trimmedPath.lastIndex(of: "/").map { trimmedPath.index(after: $0) } ?? trimmedPath.startIndex
+        guard let dotIndex = trimmedPath[nameStart...].lastIndex(of: "."),
+              dotIndex > nameStart,
+              trimmedPath.index(after: dotIndex) < trimmedPath.endIndex
+        else {
+            return "\(trimmedPath).\(targetExtension)"
         }
 
+        let existingExtension = trimmedPath[trimmedPath.index(after: dotIndex)...].lowercased()
         if existingExtension == targetExtension.lowercased() {
             return trimmedPath
         }
 
         if Self.knownArchiveExtensions.contains(existingExtension) {
-            return pathNSString.deletingPathExtension + ".\(targetExtension)"
+            return "\(trimmedPath[..<dotIndex]).\(targetExtension)"
         }
 
-        return trimmedPath + ".\(targetExtension)"
+        return "\(trimmedPath).\(targetExtension)"
     }
 
     private func updateArchivePathExtension() {
@@ -732,10 +754,6 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
                                                                format: format,
                                                                createSFX: effectiveCreateSFXState(for: format,
                                                                                                   method: selectedMethodOption())))
-    }
-
-    private func updatePasswordVisibilityUI() {
-        contentController?.updatePasswordVisibilityUI()
     }
 
     private func selectedFormatOption() -> FormatOption? {
@@ -805,7 +823,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
     {
         let format = formatOption(named: formatName) ?? availableFormats[0]
         let extensionName = archiveExtension(for: format, createSFX: createSFX)
-        return baseDirectory.appendingPathComponent("\(suggestedBaseName).\(extensionName)")
+        return baseDirectory.appending(component: "\(suggestedBaseName).\(extensionName)", directoryHint: .notDirectory)
     }
 
     private func suggestedArchiveFileName() -> String {
@@ -857,7 +875,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
     }
 
     private static func hasBundledWindowsSfxModule() -> Bool {
-        Bundle.main.url(forResource: "7z", withExtension: "sfx") != nil
+        bundledWindowsSfxAvailable
     }
 
     private func refreshAdvancedOptionsSummary() {
@@ -911,11 +929,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
     }
 
     private static func isAutomaticThreadText(_ text: String) -> Bool {
-        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty else {
-            return true
-        }
-        return normalized.lowercased().hasPrefix("auto")
+        text.lowercased() == "auto"
     }
 
     static func normalizedThreadText(_ text: String) -> String {
@@ -924,49 +938,44 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
     }
 
     private static func suggestedBaseDirectory(for sourceURLs: [URL]) -> URL {
-        guard let firstURL = sourceURLs.first?.standardizedFileURL else {
+        guard let firstURL = sourceURLs.first else {
             return FileManager.default.homeDirectoryForCurrentUser
         }
 
-        var commonComponents = firstURL.deletingLastPathComponent().pathComponents
+        let firstParent = firstURL.deletingLastPathComponent()
+        guard sourceURLs.count > 1 else { return firstParent }
+        var commonComponents = firstParent.pathComponents[...]
         for sourceURL in sourceURLs.dropFirst() {
-            let components = sourceURL.standardizedFileURL.deletingLastPathComponent().pathComponents
-            var updatedComponents: [String] = []
-            for (lhs, rhs) in zip(commonComponents, components) where lhs == rhs {
-                updatedComponents.append(lhs)
-            }
-            commonComponents = updatedComponents
+            let components = sourceURL.deletingLastPathComponent().pathComponents
+            let prefixLength = zip(commonComponents, components).lazy.prefix(while: ==).count
+            commonComponents = commonComponents.prefix(prefixLength)
+            if commonComponents.count == 1 { break }
         }
 
         guard !commonComponents.isEmpty else {
             return FileManager.default.homeDirectoryForCurrentUser
         }
 
-        return URL(fileURLWithPath: NSString.path(withComponents: commonComponents))
+        return URL(filePath: "/" + commonComponents.dropFirst().joined(separator: "/"), directoryHint: .isDirectory)
     }
 
     private static func suggestedArchiveBaseName(for sourceURLs: [URL],
-                                                 baseDirectory: URL) -> String
+                                                 baseDirectory: URL,
+                                                 isSingleFile: Bool) -> String
     {
-        guard let firstURL = sourceURLs.first?.standardizedFileURL else {
+        guard let firstURL = sourceURLs.first else {
             return "Archive"
         }
 
         let baseName: String
         if sourceURLs.count == 1 {
-            let resourceValues = try? firstURL.resourceValues(forKeys: [.isDirectoryKey])
-            let isDirectory = resourceValues?.isDirectory ?? false
-            if isDirectory {
-                baseName = firstURL.lastPathComponent
+            let fileName = firstURL.lastPathComponent
+            if isSingleFile, let dotIndex = fileName.firstIndex(of: "."),
+               !fileName[fileName.index(after: dotIndex)...].contains(".")
+            {
+                baseName = String(fileName[..<dotIndex])
             } else {
-                let fileName = firstURL.lastPathComponent
-                if let dotIndex = fileName.firstIndex(of: "."),
-                   fileName[fileName.index(after: dotIndex)...].contains(".") == false
-                {
-                    baseName = String(fileName[..<dotIndex])
-                } else {
-                    baseName = fileName
-                }
+                baseName = fileName
             }
         } else {
             let folderName = baseDirectory.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -987,13 +996,11 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
     private static func uniquedSuggestedBaseName(_ baseName: String,
                                                  sourceURLs: [URL]) -> String
     {
-        let selectedArchiveBaseNames = Set(sourceURLs.compactMap { url -> String? in
-            let fileName = url.standardizedFileURL.lastPathComponent
-            let pathExtension = (fileName as NSString).pathExtension.lowercased()
-            guard knownArchiveExtensions.contains(pathExtension) else {
+        let selectedArchiveBaseNames = Set(sourceURLs.lazy.compactMap { url -> String? in
+            guard knownArchiveExtensions.contains(url.pathExtension.lowercased()) else {
                 return nil
             }
-            return (fileName as NSString).deletingPathExtension.lowercased()
+            return url.deletingPathExtension().lastPathComponent.lowercased()
         })
 
         guard selectedArchiveBaseNames.contains(baseName.lowercased()) else {
@@ -1007,18 +1014,7 @@ final class CompressDialogController: NSObject, NSTextFieldDelegate, NSComboBoxD
         return "\(baseName)_\(suffix)"
     }
 
-    private static func defaultMessage(for sourceURLs: [URL],
-                                       baseDirectory: URL) -> String?
-    {
-        if sourceURLs.count == 1 {
-            return baseDirectory.path
-        }
-        return "Source folder: \(baseDirectory.path)"
-    }
-
     static func threadChoices() -> [String] {
-        let processorCount = max(1, ProcessInfo.processInfo.processorCount)
-        let upperBound = min(max(processorCount * 2, 16), 1 << 14)
-        return (1 ... upperBound).map(String.init)
+        cachedThreadChoices
     }
 }

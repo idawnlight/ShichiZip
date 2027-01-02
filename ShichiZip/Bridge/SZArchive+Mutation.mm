@@ -16,7 +16,6 @@
 #include "CPP/7zip/UI/Common/WorkDir.h"
 #include "CPP/Common/StringToInt.h"
 #include "CPP/Common/Wildcard.h"
-#include "CPP/Windows/ErrorMsg.h"
 
 static NSString* SZNormalizeArchiveRelativePath(NSString* path) {
     NSString* normalized = [path copy] ?: @"";
@@ -276,7 +275,7 @@ static UString SZUpdateErrorInfoSummary(const CUpdateErrorInfo& errorInfo) {
         summary += fs2us(errorInfo.FileNames[i]);
     }
     if (errorInfo.SystemError != 0) {
-        const UString systemMessage = NWindows::NError::MyFormatMessage(errorInfo.Get_HRESULT_Error());
+        const UString systemMessage = ToU(SZFormatSystemErrorMessage(errorInfo.Get_HRESULT_Error()));
         if (!systemMessage.IsEmpty()) {
             if (!summary.IsEmpty()) {
                 summary += L"\n";
@@ -338,14 +337,16 @@ static SZArchiveUpdateOutcome* SZFinalizeAgentUpdateResult(
     HRESULT result,
     NSString* failureDescription,
     SZAgentUpdateCallback* callback,
+    NSString* archivePath,
     NSError** error) {
     if (result != S_OK) {
         if (error) {
-            *error = SZArchiveUpdateErrorFromResult(
+            NSError* failure = SZArchiveUpdateErrorFromResult(
                 result,
                 failureDescription,
                 callback->Diagnostics.MakeSummary(),
                 callback->ArchiveWasReplaced);
+            *error = SZEnrichErrorWithDiagnostics(failure, &callback->Diagnostics, archivePath);
         }
         return nil;
     }
@@ -902,7 +903,7 @@ static BOOL SZResolveConfiguredWorkDirForPath(NSString* path, FString& workDir, 
     if (!NWindows::NFile::NDir::MyGetFullPathName(us2fs(ToU(path)), fullPath)) {
         if (error) {
             const HRESULT result = GetLastError_noZero_HRESULT();
-            NSString* failureReason = ToNS(NWindows::NError::MyFormatMessage(result));
+            NSString* failureReason = SZFormatSystemErrorMessage(result);
             *error = SZMakeDetailedError(result, SZLocalizedString(@"create.errorFolder"), failureReason);
         }
         return NO;
@@ -916,7 +917,7 @@ static BOOL SZResolveConfiguredWorkDirForPath(NSString* path, FString& workDir, 
 
     if (error) {
         const HRESULT result = GetLastError_noZero_HRESULT();
-        NSString* failureReason = ToNS(NWindows::NError::MyFormatMessage(result));
+        NSString* failureReason = SZFormatSystemErrorMessage(result);
         *error = SZMakeDetailedError(result, SZLocalizedString(@"create.errorFolder"), failureReason);
     }
     return NO;
@@ -1057,9 +1058,11 @@ using SZArchiveMutationOperation = std::function<HRESULT(IFolderOperations*, IFo
     if (![self reopenAfterMutationResult:result
                       archiveWasReplaced:updateSpec->ArchiveWasReplaced
                                    error:error]) {
+        if (error)
+            *error = SZEnrichErrorWithDiagnostics(*error, &updateSpec->Diagnostics, _archivePath);
         return nil;
     }
-    return SZFinalizeAgentUpdateResult(result, failureDescription, updateSpec, error);
+    return SZFinalizeAgentUpdateResult(result, failureDescription, updateSpec, _archivePath, error);
 }
 
 - (SZArchiveUpdateOutcome*)createFolderNamed:(NSString*)folderName
@@ -1582,26 +1585,22 @@ using SZArchiveMutationOperation = std::function<HRESULT(IFolderOperations*, IFo
     NSString* compressionFailedDescription = [NSString
         stringWithFormat:SZLocalizedString(@"app.archive.error.compressionFailedFormat"),
         (unsigned)E_FAIL];
+    auto recordFailure = [&](NSError* failure) {
+        if (error)
+            *error = SZEnrichErrorWithDiagnostics(failure, &callbackUI.Diagnostics, archivePath);
+    };
     HRESULT r;
     try {
         r = UpdateArchive(codecs, types, ToU(archivePath), censor, options,
             errorInfo, &openCallbackUI, &callbackUI, true);
     } catch (const UString& message) {
-        if (error)
-            *error = SZMakeDetailedError(E_FAIL,
-                compressionFailedDescription,
-                ToNS(message));
+        recordFailure(SZMakeDetailedError(E_FAIL, compressionFailedDescription, ToNS(message)));
         return nil;
     } catch (const char* message) {
-        if (error)
-            *error = SZMakeDetailedError(E_FAIL,
-                compressionFailedDescription,
-                NSFromCString(message));
+        recordFailure(SZMakeDetailedError(E_FAIL, compressionFailedDescription, NSFromCString(message)));
         return nil;
     } catch (...) {
-        if (error)
-            *error = SZMakeError(E_FAIL,
-                compressionFailedDescription);
+        recordFailure(SZMakeError(E_FAIL, compressionFailedDescription));
         return nil;
     }
 
@@ -1617,13 +1616,8 @@ using SZArchiveMutationOperation = std::function<HRESULT(IFolderOperations*, IFo
             }
             details += updateDetails;
         }
-        if (error) {
-            *error = SZArchiveUpdateErrorFromResult(
-                failureResult,
-                compressionFailedDescription,
-                details,
-                callbackUI.ArchiveWasReplaced);
-        }
+        recordFailure(SZArchiveUpdateErrorFromResult(failureResult,
+            compressionFailedDescription, details, callbackUI.ArchiveWasReplaced));
         return nil;
     }
 

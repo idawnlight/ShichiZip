@@ -113,7 +113,7 @@ final class FileManagerPaneDirectoryCoordinator {
     private(set) var items: [FileSystemItem] = []
 
     init(host: any FileManagerPaneDirectoryCoordinatorHost,
-         initialDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+         initialDirectory: URL = FileManagerTemporaryDirectorySupport.testDirectory ?? FileManager.default.homeDirectoryForCurrentUser,
          snapshotQueue: DispatchQueue = DispatchQueue(label: FileManagerPaneDirectoryCoordinator.snapshotQueueLabel,
                                                       qos: .userInitiated),
          makeSnapshot: @escaping @Sendable (URL) throws -> FileManagerDirectorySnapshot = { try FileManagerDirectorySnapshot.make(for: $0) },

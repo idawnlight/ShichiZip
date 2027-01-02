@@ -1,11 +1,81 @@
+import AppKit
+import XCTest
 #if SHICHIZIP_ZS_VARIANT
     @testable import ShichiZip_ZS
 #else
     @testable import ShichiZip
 #endif
-import XCTest
 
 final class ExtractDialogResultBuilderTests: XCTestCase {
+    @MainActor
+    func testPreviewClearsUnusablePathsAndMatchesSubmittedDestination() throws {
+        let root = try makeTemporaryDirectory(named: "extract-live-preview")
+        let state = makeState(destinationPath: " First/../Output ", splitDestination: true, splitName: "  Archive  ")
+        let content = ExtractDialogContentController(
+            state: state, pathModeOptions: [], overwriteModeOptions: [], destinationHistoryEntries: [],
+            baseDirectory: root, sourceArchiveAvailableForMoveToTrash: false,
+            sourceArchiveAvailableForQuarantineInheritance: false,
+        )
+        func field(_ id: String, in view: NSView) -> NSTextField? {
+            if view.accessibilityIdentifier() == id { return view as? NSTextField }
+            for child in view.subviews {
+                if let result = field(id, in: child) { return result }
+            }
+            return nil
+        }
+        let path = try XCTUnwrap(content.preferredFirstResponder as? NSTextField)
+        let name = try XCTUnwrap(field("extract.splitName", in: content.view))
+        let preview = try XCTUnwrap(field("extract.resolvedPath", in: content.view))
+        let submitted = try content.resultBuilder.buildResult(from: state).result.destinationURL
+        XCTAssertTrue(submitted.hasDirectoryPath)
+        XCTAssertEqual(preview.stringValue, submitted.path + "/")
+
+        let shortSize = content.view.fittingSize
+        path.stringValue = String(repeating: "long-segment/", count: 20)
+        content.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: path))
+        XCTAssertEqual(content.view.fittingSize, shortSize)
+        XCTAssertTrue(preview.usesSingleLineMode)
+        XCTAssertEqual(preview.lineBreakMode, .byTruncatingMiddle)
+        XCTAssertEqual(preview.toolTip, root.path + "/" + path.stringValue + "Archive/")
+        path.stringValue = state.destinationPath
+        content.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: path))
+
+        // The combo box posts its selection notification before replacing the visible text.
+        content.comboBoxSelectionDidChange(Notification(name: NSComboBox.selectionDidChangeNotification, object: path))
+        path.stringValue = "History"
+        _ = RunLoop.main.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(preview.stringValue, root.path + "/History/Archive/")
+        path.stringValue = state.destinationPath
+        content.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: path))
+
+        for invalid in ["", ".", "..", "a/b"] {
+            name.stringValue = invalid
+            name.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: name))
+            XCTAssertTrue(preview.stringValue.isEmpty)
+            XCTAssertNil(preview.toolTip)
+        }
+        name.stringValue = "Other"
+        name.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: name))
+        XCTAssertEqual(preview.stringValue, root.path + "/Output/Other/")
+
+        path.stringValue = "  "
+        content.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: path))
+        XCTAssertTrue(preview.stringValue.isEmpty)
+        XCTAssertNil(preview.toolTip)
+        content.updateStateFromControls()
+        XCTAssertThrowsError(try content.resultBuilder.buildResult(from: content.state))
+    }
+
+    func testLexicalResolutionTreatsBaseAsDirectoryAndPreservesDirectoryHint() throws {
+        let root = URL(filePath: "/example/missing", directoryHint: .notDirectory)
+        let builder = ExtractDialogResultBuilder(baseDirectory: root)
+        let url = try builder.lexicalBaseURL(from: "a/../b")
+        XCTAssertTrue(url.hasDirectoryPath)
+        XCTAssertEqual(url.path, "/example/missing/b")
+        XCTAssertEqual(try builder.lexicalBaseURL(from: "~").path, URL.homeDirectory.path)
+        XCTAssertEqual(try builder.lexicalBaseURL(from: "/").path(percentEncoded: false), "/")
+    }
+
     func testOnlyEmptyPasswordIsMissingAndWhitespaceIsPreserved() throws {
         let tempRoot = try makeTemporaryDirectory(named: "extract-dialog-password")
         let builder = ExtractDialogResultBuilder(baseDirectory: tempRoot)
@@ -39,7 +109,12 @@ final class ExtractDialogResultBuilderTests: XCTestCase {
         XCTAssertThrowsError(try builder.buildResult(from: makeState(destinationPath: fileURL.path))) { error in
             let cocoaError = error as NSError
             XCTAssertEqual(cocoaError.domain, NSCocoaErrorDomain)
-            XCTAssertEqual(cocoaError.code, NSFileWriteInvalidFileNameError)
+            XCTAssertEqual(cocoaError.code, NSFileWriteUnknownError)
+            XCTAssertEqual(cocoaError.userInfo[NSFilePathErrorKey] as? String, fileURL.path)
+            XCTAssertNil(cocoaError.userInfo[NSLocalizedDescriptionKey])
+            let underlying = cocoaError.userInfo[NSUnderlyingErrorKey] as? NSError
+            XCTAssertEqual(underlying?.domain, NSPOSIXErrorDomain)
+            XCTAssertEqual(underlying?.code, Int(ENOTDIR))
         }
     }
 

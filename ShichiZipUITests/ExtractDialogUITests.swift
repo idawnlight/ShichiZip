@@ -2,48 +2,60 @@ import XCTest
 
 /// Tests for the extract dialog workflow — the flow that previously caused a crash.
 final class ExtractDialogUITests: ShichiZipUITestCase {
-    override var additionalLaunchArguments: [String] {
-        [
-            "-LanguageOverride", "en",
-            "-FileManager.ToolbarStyle", "expanded",
-            "-FileManager.ShowArchiveToolbar", "YES",
-            "-FileManager.ExtractSplitDestination", "YES",
-            "-FileManager.ExtractPathMode", "0",
-            "-MoveArchiveToTrashAfterExtraction", "NO",
-            "-RevealAfterExtractInFileManager", "NO",
-            "-RevealAfterTransfer", "NO",
-        ]
+    private var copyDialog: XCUIElement {
+        fileManagerWindow.sheets.containing(.comboBox, identifier: "fileOperation.destinationPath").firstMatch
     }
 
-    func testOpenArchiveAndNavigate() throws {
-        let (archiveURL, _) = try makeTestArchive(named: "navigate",
-                                                  payloads: ["payload.txt": "This is test content for extraction."])
-
-        // Navigate to the directory containing the archive
-        navigateLeftPane(to: archiveURL.deletingLastPathComponent().path)
-
-        // Wait for the table to show the archive file
-        let table = leftPaneTable
-        XCTAssertTrue(table.waitForExistence(timeout: 10))
-
-        let archiveCell = table.cells.staticTexts[archiveURL.lastPathComponent]
-        XCTAssertTrue(archiveCell.waitForExistence(timeout: 5),
-                      "Archive file should appear in file list")
-
-        // Double-click to open the archive (inline navigation)
-        archiveCell.doubleClick()
-
-        // After opening, the path field should reflect the archive path
-        let pathField = leftPanePathField
-        let predicate = NSPredicate(format: "value CONTAINS %@", archiveURL.lastPathComponent)
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: pathField)
-        wait(for: [expectation], timeout: 10)
+    func testExtractCopySelectionSubdirectoryAndPassword() throws {
+        let archive = try makeSelectionFixture()
+        try launchForExtraction(separateFolder: true)
+        step("Toolbar Extract and ordinary Copy use different sheets for a ZIP on disk") {
+            checkDiskDialogs(for: archive)
+        }
+        step("Open the ZIP, edit and cancel the separate-folder Copy sheet three times") {
+            openArchive(archive)
+            checkRepeatedCancellation(for: archive)
+        }
+        try step("Extract only the selected root entry under the suggested archive name") {
+            try checkSelectedFileExtraction(from: archive, separateFolder: true)
+        }
+        try step("Descend to parent/docs and keep only current paths under docs") {
+            try checkSelectedFileExtraction(from: archive, separateFolder: true, subdirectory: "parent/docs")
+        }
+        try step("Replace wrong password text via Command-A and paste, then extract", checkPasswordPrompt)
     }
 
-    func testExtractDialogAppears() throws {
-        let (archiveURL, _) = try makeTestArchive(named: "dialog",
-                                                  payloads: ["payload.txt": "This is test content for extraction."])
+    func testExtractWithoutSeparateFolderAtLaunch() throws {
+        let archive = try makeSelectionFixture()
+        try launchForExtraction(separateFolder: false)
+        navigateLeftPane(to: archive.deletingLastPathComponent().path)
+        openArchive(archive)
+        try checkSelectedFileExtraction(from: archive, separateFolder: false)
+    }
 
+    private func launchForExtraction(separateFolder: Bool) throws {
+        try launch(preferences: ["FileManager.ToolbarStyle": "expanded", "FileManager.ShowArchiveToolbar": true,
+                                 "FileManager.ExtractSplitDestination": separateFolder, "FileManager.ExtractPathMode": 0])
+    }
+
+    private func makeSelectionFixture() throws -> URL {
+        let directory = try makeTemporaryDirectory(named: "extract")
+        try FileManager.default.createDirectory(at: directory.appending(path: "parent/docs"), withIntermediateDirectories: true)
+        let paths = ["payload.txt", "unselected.txt", "parent/docs/payload.txt", "parent/docs/unselected.txt"]
+        for path in paths { try createTextFile(at: directory.appending(path: path), content: "contents of \(path)") }
+        return try createTestArchive(named: "extract", sourceFileNames: paths, in: directory)
+    }
+
+    private func openArchive(_ archiveURL: URL) {
+        let cell = leftPaneTable.cells.staticTexts[archiveURL.lastPathComponent]
+        XCTAssertTrue(cell.waitForExistence(timeout: 5))
+        cell.doubleClick()
+        let opened = NSPredicate(format: "value == %@", archiveURL.path)
+        wait(for: [XCTNSPredicateExpectation(predicate: opened, object: leftPanePathField)], timeout: 10)
+        XCTAssertTrue(leftPaneTable.cells.staticTexts["payload.txt"].waitForExistence(timeout: 5))
+    }
+
+    private func checkDiskDialogs(for archiveURL: URL) {
         // Navigate to the directory containing the archive and select it.
         navigateLeftPane(to: archiveURL.deletingLastPathComponent().path)
         let table = leftPaneTable
@@ -54,189 +66,109 @@ final class ExtractDialogUITests: ShichiZipUITestCase {
         archiveCell.click()
 
         // Trigger Extract via the toolbar
-        app.buttons["Extract"].click()
+        fileManagerWindow.buttons["Extract"].click()
 
         // The extract dialog should appear with our accessibility-tagged controls
-        let destinationField = app.comboBoxes.matching(identifier: "extract.destinationPath").firstMatch
+        let extractDialog = fileManagerWindow.sheets.containing(.comboBox, identifier: "extract.destinationPath").firstMatch
+        let destinationField = extractDialog.comboBoxes["extract.destinationPath"]
         XCTAssertTrue(destinationField.waitForExistence(timeout: 5),
                       "Extract dialog destination field should appear")
 
-        let pathModePopup = app.popUpButtons.matching(identifier: "extract.pathMode").firstMatch
+        let pathModePopup = extractDialog.popUpButtons["extract.pathMode"]
         XCTAssertTrue(pathModePopup.exists, "Path mode popup should exist in extract dialog")
 
-        let overwritePopup = app.popUpButtons.matching(identifier: "extract.overwriteMode").firstMatch
+        let overwritePopup = extractDialog.popUpButtons["extract.overwriteMode"]
         XCTAssertTrue(overwritePopup.exists, "Overwrite mode popup should exist in extract dialog")
 
         // Cancel the dialog
-        let cancelButton = app.buttons.matching(identifier: "modal.button.0").firstMatch
+        let cancelButton = extractDialog.buttons["modal.button.0"]
         XCTAssertTrue(cancelButton.exists, "Cancel button should exist")
         cancelButton.click()
+        waitForRemoval(destinationField)
 
         app.menuBars.menuBarItems["File"].click()
-        app.menuBars.menuBarItems["File"].menus.menuItems["Copy To..."].click()
-        let copyDestination = app.comboBoxes.matching(identifier: "fileOperation.destinationPath").firstMatch
+        app.menuBars.menuBarItems["File"].menus.menuItems["Copy To…"].click()
+        let dialog = copyDialog
+        let copyDestination = dialog.comboBoxes["fileOperation.destinationPath"]
         XCTAssertTrue(copyDestination.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.checkBoxes.matching(identifier: "fileOperation.splitDestination").firstMatch.exists,
+        XCTAssertFalse(dialog.checkBoxes["fileOperation.splitDestination"].exists,
                        "Ordinary Copy should not offer extraction-specific folder options")
-        app.buttons.matching(identifier: "modal.button.0").firstMatch.click()
+        dialog.buttons["modal.button.0"].click()
+        waitForRemoval(copyDestination)
     }
 
-    func testExtractFromOpenArchiveShowsCopyDialogWithSeparateFolder() throws {
-        let (archiveURL, _) = try makeTestArchive(named: "extract-dialog",
-                                                  payloads: ["payload.txt": "This is test content for extraction."])
-
-        navigateLeftPane(to: archiveURL.deletingLastPathComponent().path)
-        let table = leftPaneTable
-        XCTAssertTrue(table.waitForExistence(timeout: 10))
-
-        let archiveCell = table.cells.staticTexts[archiveURL.lastPathComponent]
-        XCTAssertTrue(archiveCell.waitForExistence(timeout: 5))
-        archiveCell.doubleClick()
-
-        let pathField = leftPanePathField
-        let openPredicate = NSPredicate(format: "value CONTAINS %@", archiveURL.lastPathComponent)
-        let openExpectation = XCTNSPredicateExpectation(predicate: openPredicate, object: pathField)
-        wait(for: [openExpectation], timeout: 10)
-
-        app.buttons["Extract"].click()
-
-        let destinationField = app.comboBoxes.matching(identifier: "fileOperation.destinationPath").firstMatch
-        XCTAssertTrue(destinationField.waitForExistence(timeout: 5),
-                      "Extract from an open archive should keep the Copy destination dialog")
-        let separateFolder = app.checkBoxes.matching(identifier: "fileOperation.splitDestination").firstMatch
-        XCTAssertEqual(separateFolder.value as? Int, 1)
-        XCTAssertEqual(app.textFields.matching(identifier: "fileOperation.splitName").firstMatch.value as? String,
-                       archiveURL.deletingPathExtension().lastPathComponent)
-        XCTAssertFalse(app.popUpButtons.matching(identifier: "extract.pathMode").firstMatch.exists)
-        XCTAssertFalse(app.checkBoxes.matching(identifier: "extract.moveToTrash").firstMatch.exists)
-
-        let cancelButton = app.buttons.matching(identifier: "modal.button.0").firstMatch
-        XCTAssertTrue(cancelButton.exists)
-        cancelButton.click()
-    }
-
-    func testExtractDialogCancelDoesNotCrash() throws {
-        let (archiveURL, _) = try makeTestArchive(named: "cancel",
-                                                  payloads: ["payload.txt": "This is test content for extraction."])
-
-        navigateLeftPane(to: archiveURL.deletingLastPathComponent().path)
-        let table = leftPaneTable
-        XCTAssertTrue(table.waitForExistence(timeout: 10))
-
-        let archiveCell = table.cells.staticTexts[archiveURL.lastPathComponent]
-        XCTAssertTrue(archiveCell.waitForExistence(timeout: 5))
-        archiveCell.doubleClick()
-
-        let pathField = leftPanePathField
-        let openPredicate = NSPredicate(format: "value CONTAINS %@", archiveURL.lastPathComponent)
-        let openExpectation = XCTNSPredicateExpectation(predicate: openPredicate, object: pathField)
-        wait(for: [openExpectation], timeout: 10)
-
-        let canceledDestination = archiveURL.deletingLastPathComponent().appendingPathComponent("cancel-output")
-        // Open and cancel the Copy dialog multiple times to check stability.
+    private func checkRepeatedCancellation(for archiveURL: URL) {
+        let output = archiveURL.deletingLastPathComponent().appending(component: "cancel-output")
         for _ in 0 ..< 3 {
-            app.buttons["Extract"].click()
+            fileManagerWindow.buttons["Extract"].click()
 
-            let destinationField = app.comboBoxes.matching(identifier: "fileOperation.destinationPath").firstMatch
-            XCTAssertTrue(destinationField.waitForExistence(timeout: 5))
+            let dialog = copyDialog
+            let destinationField = dialog.comboBoxes["fileOperation.destinationPath"]
+            XCTAssertTrue(destinationField.waitForExistence(timeout: 5),
+                          "Extract from an open archive should keep the Copy destination dialog")
+            let separateFolder = dialog.checkBoxes["fileOperation.splitDestination"]
+            XCTAssertEqual(separateFolder.value as? Int, 1)
+            XCTAssertEqual(dialog.textFields["fileOperation.splitName"].value as? String,
+                           archiveURL.deletingPathExtension().lastPathComponent)
+            XCTAssertFalse(dialog.popUpButtons["extract.pathMode"].exists)
+            XCTAssertFalse(dialog.checkBoxes["extract.moveToTrash"].exists)
             destinationField.click()
             destinationField.selectAll()
-            destinationField.pasteText(canceledDestination.path)
-
-            let cancelButton = app.buttons.matching(identifier: "modal.button.0").firstMatch
-            cancelButton.click()
-
-            // Small delay to ensure the dialog fully dismisses
-            usleep(300_000)
+            destinationField.pasteText(output.path)
+            XCTAssertEqual(destinationField.value as? String, output.path)
+            dialog.buttons["modal.button.0"].click()
+            waitForRemoval(dialog)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
         }
-
-        // App should still be running
-        XCTAssertTrue(app.state == .runningForeground, "App should still be running after cancelling extract 3 times")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: canceledDestination.path))
+        XCTAssertEqual(app.state, .runningForeground)
     }
 
-    func testExtractPerformsExtraction() throws {
-        try checkSelectedFileExtraction(separateFolder: true)
-    }
-
-    func testExtractHonorsDisabledSeparateFolderPreference() throws {
-        app.terminate()
-        let keyIndex = try XCTUnwrap(app.launchArguments.firstIndex(of: "-FileManager.ExtractSplitDestination"))
-        app.launchArguments[keyIndex + 1] = "NO"
-        app.launch()
-        try checkSelectedFileExtraction(separateFolder: false)
-    }
-
-    func testExtractFromSubdirectoryKeepsCurrentPaths() throws {
-        try checkSelectedFileExtraction(separateFolder: true, subdirectory: "parent/docs")
-    }
-
-    private func checkSelectedFileExtraction(separateFolder: Bool, subdirectory: String? = nil) throws {
-        let directoryURL = try makeTemporaryDirectory(named: "extract")
-        let sourceDirectory = subdirectory.map { directoryURL.appendingPathComponent($0, isDirectory: true) } ?? directoryURL
-        try FileManager.default.createDirectory(at: sourceDirectory, withIntermediateDirectories: true)
-        try createTextFile(at: sourceDirectory.appendingPathComponent("payload.txt"), content: "This is test content for extraction.")
-        try createTextFile(at: sourceDirectory.appendingPathComponent("unselected.txt"), content: "Leave this in the archive.")
-        let prefix = subdirectory.map { $0 + "/" } ?? ""
-        let archiveURL = try createTestArchive(named: "extract",
-                                               sourceFileNames: [prefix + "payload.txt", prefix + "unselected.txt"],
-                                               in: directoryURL)
-
-        // Navigate to archive directory and open it
-        navigateLeftPane(to: archiveURL.deletingLastPathComponent().path)
+    private func checkSelectedFileExtraction(from archiveURL: URL, separateFolder: Bool, subdirectory: String? = nil) throws {
         let table = leftPaneTable
-        XCTAssertTrue(table.waitForExistence(timeout: 10))
-
-        let archiveCell = table.cells.staticTexts[archiveURL.lastPathComponent]
-        XCTAssertTrue(archiveCell.waitForExistence(timeout: 5))
-        archiveCell.doubleClick()
-
-        let pathField = leftPanePathField
-        let openPredicate = NSPredicate(format: "value CONTAINS %@", archiveURL.lastPathComponent)
-        let openExpectation = XCTNSPredicateExpectation(predicate: openPredicate, object: pathField)
-        wait(for: [openExpectation], timeout: 10)
-
         for component in subdirectory?.split(separator: "/") ?? [] {
             let folderCell = table.cells.staticTexts[String(component)]
             XCTAssertTrue(folderCell.waitForExistence(timeout: 5))
             folderCell.doubleClick()
         }
 
+        let prefix = subdirectory.map { $0 + "/" } ?? ""
+        if let subdirectory {
+            let path = NSPredicate(format: "value == %@", archiveURL.path + "/" + subdirectory)
+            wait(for: [XCTNSPredicateExpectation(predicate: path, object: leftPanePathField)], timeout: 5)
+        }
+        XCTAssertTrue(table.cells.staticTexts["unselected.txt"].waitForExistence(timeout: 5))
         let payloadCell = table.cells.staticTexts["payload.txt"]
         XCTAssertTrue(payloadCell.waitForExistence(timeout: 5))
         payloadCell.click()
 
         // Extract only the selected file, honoring the existing separate-folder preference.
-        app.buttons["Extract"].click()
+        fileManagerWindow.buttons["Extract"].click()
 
-        let destinationField = app.comboBoxes.matching(identifier: "fileOperation.destinationPath").firstMatch
+        let dialog = copyDialog
+        let destinationField = dialog.comboBoxes["fileOperation.destinationPath"]
         XCTAssertTrue(destinationField.waitForExistence(timeout: 5))
-        XCTAssertEqual(app.checkBoxes.matching(identifier: "fileOperation.splitDestination").firstMatch.value as? Int,
+        XCTAssertEqual(dialog.checkBoxes["fileOperation.splitDestination"].value as? Int,
                        separateFolder ? 1 : 0)
-        let suggestedName = subdirectory.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "extract"
-        XCTAssertEqual(app.textFields.matching(identifier: "fileOperation.splitName").firstMatch.value as? String,
+        let suggestedName = subdirectory.map { URL(filePath: $0, directoryHint: .isDirectory).lastPathComponent } ?? "extract"
+        XCTAssertEqual(dialog.textFields["fileOperation.splitName"].value as? String,
                        suggestedName)
 
-        let extractDir = archiveURL.deletingLastPathComponent().appendingPathComponent("extract-output", isDirectory: true)
+        let extractDir = archiveURL.deletingLastPathComponent().appending(component: "output-" + suggestedName, directoryHint: .isDirectory)
         destinationField.click()
         destinationField.selectAll()
         destinationField.pasteText(extractDir.path)
 
-        app.buttons.matching(identifier: "modal.button.1").firstMatch.click()
-
-        let outputFolder = separateFolder ? extractDir.appendingPathComponent(suggestedName, isDirectory: true) : extractDir
-        let extractedURL = outputFolder.appendingPathComponent("payload.txt")
-        XCTAssertTrue(waitForFile(at: extractedURL))
-        XCTAssertEqual(try String(contentsOf: extractedURL, encoding: .utf8),
-                       "This is test content for extraction.")
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outputFolder.path), ["payload.txt"])
+        dialog.buttons["modal.button.1"].click()
+        waitForRemoval(dialog)
+        let outputFolder = separateFolder ? extractDir.appending(component: suggestedName, directoryHint: .isDirectory) : extractDir
+        try checkFiles(["payload.txt": "contents of " + prefix + "payload.txt"], in: outputFolder)
         if separateFolder {
-            XCTAssertFalse(FileManager.default.fileExists(atPath: extractDir.appendingPathComponent("payload.txt").path))
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: extractDir.path), [suggestedName])
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: archiveURL.path))
     }
 
-    func testPasswordPromptAcceptsCommandSelectAllAndPaste() throws {
+    private func checkPasswordPrompt() throws {
         let password = "shichizip-password"
         let payloadName = "secret.txt"
         let payloadContent = "encrypted payload"
@@ -257,60 +189,107 @@ final class ExtractDialogUITests: ShichiZipUITestCase {
         let openExpectation = XCTNSPredicateExpectation(predicate: openPredicate, object: pathField)
         wait(for: [openExpectation], timeout: 10)
 
-        app.buttons["Extract"].click()
+        fileManagerWindow.buttons["Extract"].click()
 
-        let destinationField = app.comboBoxes.matching(identifier: "fileOperation.destinationPath").firstMatch
+        let dialog = copyDialog
+        let destinationField = dialog.comboBoxes["fileOperation.destinationPath"]
         XCTAssertTrue(destinationField.waitForExistence(timeout: 5))
         let destinationURL = directoryURL.appendingPathComponent("password-extract", isDirectory: true)
         destinationField.click()
         destinationField.selectAll()
         destinationField.pasteText(destinationURL.path)
 
-        let extractButton = app.buttons.matching(identifier: "modal.button.1").firstMatch
+        let extractButton = dialog.buttons["modal.button.1"]
         XCTAssertTrue(extractButton.exists)
         extractButton.click()
 
-        let passwordField = waitForPasswordPromptField()
-        XCTAssertTrue(passwordField.exists,
+        let prompt = app.dialogs.containing(.checkBox, identifier: "passwordPrompt.showPassword").firstMatch
+        let fieldIDs = ["passwordPrompt.password", "passwordPrompt.passwordPlain"]
+        let passwordField = prompt.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier IN %@", fieldIDs)).firstMatch
+        XCTAssertTrue(passwordField.waitForExistence(timeout: 10),
                       "Password prompt should appear for encrypted archive extraction")
-        let promptMessage = app.descendants(matching: .any)
-            .matching(identifier: "modal.message")
-            .firstMatch
-        XCTAssertTrue(promptMessage.waitForExistence(timeout: 2),
+        let archiveValue = prompt.staticTexts["detailsWell.value.0"]
+        XCTAssertTrue(archiveValue.waitForExistence(timeout: 2),
                       "Password prompt should identify the archive that needs a password")
-        let promptMessageText = [promptMessage.label, promptMessage.value as? String]
+        let promptArchiveText = [archiveValue.label, archiveValue.value as? String]
             .compactMap(\.self)
             .joined(separator: "\n")
-        XCTAssertTrue(promptMessageText.contains(archiveURL.lastPathComponent),
+        XCTAssertTrue(promptArchiveText.contains(archiveURL.lastPathComponent),
                       "Password prompt should include the archive name")
         passwordField.click()
         passwordField.typeText("wrong-password")
         passwordField.selectAll()
         passwordField.pasteText(password)
 
-        app.buttons.matching(identifier: "modal.button.1").firstMatch.click()
+        prompt.buttons["modal.button.1"].click()
+        waitForRemoval(prompt)
+        try checkFiles([payloadName: payloadContent], in: destinationURL.appending(component: "password-shortcuts"))
+    }
+}
 
-        let extractedURL = destinationURL.appendingPathComponent("password-shortcuts").appendingPathComponent(payloadName)
-        XCTAssertTrue(waitForFile(at: extractedURL),
-                      "Extraction should succeed when the pasted password replaces the selected wrong password")
-        XCTAssertEqual(try String(contentsOf: extractedURL, encoding: .utf8), payloadContent)
+extension DragFromArchiveUITests {
+    private func extractHere(_ item: XCUIElement) {
+        item.click()
+        let file = app.menuBars.menuBarItems["File"]
+        file.click()
+        file.menus.menuItems["Extract Here"].click()
     }
 
-    private func waitForPasswordPromptField(timeout: TimeInterval = 10) -> XCUIElement {
-        let secureField = app.secureTextFields.matching(identifier: "passwordPrompt.password").firstMatch
-        let plainField = app.textFields.matching(identifier: "passwordPrompt.passwordPlain").firstMatch
-        let deadline = Date().addingTimeInterval(timeout)
+    func checkExtractHereInBothPanes() throws {
+        let source = try makeTemporaryDirectory(named: "extract-here-source")
+        let destination = try makeTemporaryDirectory(named: "extract-here-destination")
+        // Explicit ZIP entry order makes the second file prompt after the first was written.
+        let names = ["a.txt", "b.txt"]
+        for name in names { try createTextFile(at: source.appending(component: name), content: name) }
+        let fixture = try createTestArchive(named: "partial", sourceFileNames: names, in: source)
+        let archive = destination.appending(component: fixture.lastPathComponent)
+        try FileManager.default.copyItem(at: fixture, to: archive)
+        let first = destination.appending(component: "a.txt")
+        let existing = destination.appending(component: "b.txt")
+        try createTextFile(at: existing, content: "existing")
 
-        while Date() < deadline {
-            if secureField.exists {
-                return secureField
-            }
-            if plainField.exists {
-                return plainField
-            }
-            usleep(100_000)
-        }
+        // Keep both panes on the same directory for both the partial and the successful operation.
+        let (original, _) = try makeTestArchive(named: "extract-here-open")
+        let complete = destination.appending(component: original.lastPathComponent)
+        try FileManager.default.copyItem(at: original, to: complete)
+        navigateLeftPane(to: destination.path)
+        navigatePane(rightPanePathField, to: destination.path)
+        let cell = leftPaneTable.cells.staticTexts[archive.lastPathComponent]
+        XCTAssertTrue(cell.waitForExistence(timeout: 5))
+        XCTAssertTrue(rightPaneTable.cells.staticTexts[archive.lastPathComponent].waitForExistence(timeout: 5))
+        let outputs = [leftPaneTable, rightPaneTable].map { $0.cells.staticTexts[first.lastPathComponent] }
+        for item in outputs { XCTAssertFalse(item.exists) }
+        extractHere(cell)
+        let cancel = app.buttons["modal.button.5"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+        XCTAssertEqual(cancel.title, "Cancel")
+        XCTAssertEqual(try String(contentsOf: first, encoding: .utf8), "a.txt")
+        XCTAssertEqual(try String(contentsOf: existing, encoding: .utf8), "existing")
+        cancel.click()
 
-        return secureField
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(try String(contentsOf: first, encoding: .utf8), "a.txt")
+        XCTAssertEqual(try String(contentsOf: existing, encoding: .utf8), "existing")
+        wait(for: outputs.map { XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: $0) }, timeout: 5)
+        XCTAssertFalse(app.dialogs.firstMatch.exists)
+        waitForTransferToFinish()
+        let completeCell = leftPaneTable.cells.staticTexts[complete.lastPathComponent]
+        XCTAssertTrue(completeCell.exists)
+        XCTAssertTrue(rightPaneTable.cells.staticTexts[complete.lastPathComponent].exists)
+        let output = rightPaneTable.cells.staticTexts["payload.txt"]
+        XCTAssertFalse(output.exists)
+        completeCell.doubleClick()
+        let payload = leftPaneTable.cells.staticTexts["payload.txt"]
+        XCTAssertTrue(payload.waitForExistence(timeout: 5))
+        extractHere(payload)
+
+        XCTAssertTrue(output.waitForExistence(timeout: 8))
+        XCTAssertEqual(try String(contentsOf: destination.appending(component: "payload.txt"), encoding: .utf8), "test content")
+        XCTAssertTrue((leftPanePathField.value as? String)?.contains(complete.lastPathComponent) == true)
+        XCTAssertTrue(payload.exists)
+        XCTAssertFalse(app.sheets.firstMatch.exists)
+        waitForTransferToFinish()
     }
 }

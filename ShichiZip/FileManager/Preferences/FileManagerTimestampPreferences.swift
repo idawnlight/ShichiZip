@@ -56,19 +56,19 @@ enum FileManagerTimestampPreferences {
     private static let fixedFormatFormatterCache = OSAllocatedUnfairLock(initialState: [String: DateFormatter]())
     private static let styleFormatterCache = OSAllocatedUnfairLock(initialState: [String: DateFormatter]())
 
-    static func usesUTCTimestamps(defaults: UserDefaults = SZSharedUserDefaults.defaults) -> Bool {
+    static func usesUTCTimestamps(defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> Bool {
         defaults.bool(forKey: utcKey)
     }
 
-    static func usesSystemTimestampFormat(defaults: UserDefaults = SZSharedUserDefaults.defaults) -> Bool {
+    static func usesSystemTimestampFormat(defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> Bool {
         defaults.bool(forKey: systemFormatKey, default: true)
     }
 
-    static func displayLevel(defaults: UserDefaults = SZSharedUserDefaults.defaults) -> DisplayLevel {
+    static func displayLevel(defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> DisplayLevel {
         defaults.enumValue(forKey: displayLevelKey, default: .minute)
     }
 
-    static func makeListDateFormatter(defaults: UserDefaults = SZSharedUserDefaults.defaults) -> DateFormatter {
+    static func makeListDateFormatter(defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> DateFormatter {
         makeFormatter(for: displayLevel(defaults: defaults),
                       allowsRelativeDates: true,
                       defaults: defaults)
@@ -76,7 +76,7 @@ enum FileManagerTimestampPreferences {
 
     static func timeMenuPreviewTitle(for level: DisplayLevel,
                                      referenceDate: Date = Date(),
-                                     defaults: UserDefaults = SZSharedUserDefaults.defaults) -> String
+                                     defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> String
     {
         // A relative "Today" would hide the format that the menu is advertising.
         makeFormatter(for: level, allowsRelativeDates: false, defaults: defaults).string(from: referenceDate)
@@ -84,7 +84,7 @@ enum FileManagerTimestampPreferences {
 
     static func makeDateFormatter(dateStyle: DateFormatter.Style,
                                   timeStyle: DateFormatter.Style,
-                                  defaults: UserDefaults = SZSharedUserDefaults.defaults) -> DateFormatter
+                                  defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> DateFormatter
     {
         let usesUTC = usesUTCTimestamps(defaults: defaults)
         let cacheKey = "\(dateStyle.rawValue)|\(timeStyle.rawValue)|\(usesUTC ? 1 : 0)"
@@ -109,7 +109,7 @@ enum FileManagerTimestampPreferences {
 
     private static func makeFormatter(for level: DisplayLevel,
                                       allowsRelativeDates: Bool,
-                                      defaults: UserDefaults) -> DateFormatter
+                                      defaults: PreferencesStore) -> DateFormatter
     {
         let usesUTC = usesUTCTimestamps(defaults: defaults)
         return usesSystemTimestampFormat(defaults: defaults)

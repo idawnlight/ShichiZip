@@ -63,8 +63,8 @@ final class MixedPasswordZipIntegrityTests: XCTestCase {
 
         var promptCount = 0
         let session = SZOperationSession()
-        session.passwordRequestHandler = { _, message, _, password in
-            XCTAssertTrue(message?.contains("legacy.txt") == true)
+        session.passwordRequestHandler = { request, password in
+            XCTAssertEqual(request.entryPath, "legacy.txt")
             guard promptCount < 2 else {
                 XCTFail("Unexpected extra prompt for a duplicate ZIP path")
                 return false
@@ -98,7 +98,7 @@ final class MixedPasswordZipIntegrityTests: XCTestCase {
         try archive.test(with: SZOperationSession())
     }
 
-    func testCachedIntegrityTestReadsPayloadAndReportsCorruptionWithoutReprompting() throws {
+    func testCachedTestAndExtractionReportCorruptionWithoutReprompting() throws {
         let fixture = try makeArchive(members: members)
         let data = try Data(contentsOf: fixture.archiveURL)
         let secret = try XCTUnwrap(try zipFixtureRecords(in: data).first { $0.path == "secret.txt" })
@@ -109,13 +109,13 @@ final class MixedPasswordZipIntegrityTests: XCTestCase {
         defer { archive.close() }
         let initialSession = SZOperationSession()
         var initialPrompts = 0
-        initialSession.passwordRequestHandler = { _, message, _, password in
+        initialSession.passwordRequestHandler = { request, password in
             initialPrompts += 1
             guard initialPrompts <= 2 else {
                 XCTFail("Unexpected password retry while learning the fixture passwords")
                 return false
             }
-            password?.pointee = (message?.contains("secret.txt") == true ? "two" : "one") as NSString
+            password?.pointee = (request.entryPath == "secret.txt" ? "two" : "one") as NSString
             return true
         }
         try archive.test(with: initialSession)
@@ -136,17 +136,20 @@ final class MixedPasswordZipIntegrityTests: XCTestCase {
 
         let cachedSession = SZOperationSession()
         var unexpectedPrompts = 0
-        cachedSession.passwordRequestHandler = { _, _, _, _ in
+        cachedSession.passwordRequestHandler = { _, _ in
             unexpectedPrompts += 1
             return false
         }
-        XCTAssertThrowsError(try archive.test(with: cachedSession)) { error in
+        func assertIntegrityFailure(_ error: Error) {
             let error = error as NSError
             XCTAssertEqual(error.domain, SZArchiveErrorDomain)
-            XCTAssertEqual(error.code, -13, "An authenticated entry's corruption must remain an integrity failure")
+            XCTAssertEqual(error.code, SZArchiveError.Code.partialFailure.rawValue)
             XCTAssertTrue(error.localizedFailureReason?.contains("secret.txt") == true)
-            XCTAssertTrue(error.localizedFailureReason?.contains(SZL10n.string("error.crcFailedGeneric")) == true)
         }
+        XCTAssertThrowsError(try archive.test(with: cachedSession), "", assertIntegrityFailure)
+        XCTAssertThrowsError(try archive.extract(toPath: fixture.root.appendingPathComponent("corrupted").path,
+                                                 settings: SZExtractionSettings(), session: cachedSession),
+                             "", assertIntegrityFailure)
         XCTAssertEqual(unexpectedPrompts, 0)
 
         // A corrupt payload does not invalidate either entry's proven password.

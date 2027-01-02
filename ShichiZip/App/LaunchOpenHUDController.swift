@@ -31,7 +31,7 @@ final class LaunchOpenHUDController: NSObject {
         }
 
         holdAlive()
-        if let existing = activeController {
+        if let existing = activeController, !existing.didFinish {
             existing.merge(urls: urls, proceed: proceed, release: release)
             return
         }
@@ -120,15 +120,17 @@ final class LaunchOpenHUDController: NSObject {
     private var proceedHandlers: [AsyncHandler] = []
     private var releaseHandlers: [Handler] = []
 
-    private init(urls: [URL], seconds: TimeInterval) {
+    init(urls: [URL], seconds: TimeInterval, browseModifier: LaunchOpenBrowseModifier = SZSettings.launchOpenBrowseModifier) {
         self.urls = urls
         totalSeconds = seconds
-        browseModifier = SZSettings.launchOpenBrowseModifier
+        self.browseModifier = browseModifier
         revealAfterLaunchOpenExtract = SZSettings.launchOpenRevealAfterExtract
         super.init()
     }
 
-    private func show(proceed: @escaping AsyncHandler, release: @escaping Handler) {
+    func show(proceed: @escaping AsyncHandler, release: @escaping Handler,
+              currentModifiers: () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags })
+    {
         proceedHandlers.append(proceed)
         releaseHandlers.append(release)
 
@@ -137,7 +139,7 @@ final class LaunchOpenHUDController: NSObject {
         positionPanel(panel)
         panel.orderFrontRegardless()
 
-        installKeyMonitor()
+        installKeyMonitor(initialModifiers: currentModifiers())
         startCountdown()
     }
 
@@ -152,6 +154,7 @@ final class LaunchOpenHUDController: NSObject {
                             styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered,
                             defer: false)
+        if SZSharedUserDefaults.isTesting { panel.isRestorable = false }
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -233,9 +236,10 @@ final class LaunchOpenHUDController: NSObject {
 
         // The HUD only appears for auto-extract. Return extracts; the
         // configured modifier browses instead.
+        let browseTitle = SZL10n.strippingTrailingEllipsis(SZL10n.string("compress.browse"))
         let actions: [(title: String, keyCap: String?, handler: () -> Void)] = [
             (SZL10n.string("app.launchOpen.action.extractNow"), "↩", { [weak self] in self?.extractTapped() }),
-            (SZL10n.string("app.launchOpen.action.browse"), browseModifier.glyph, { [weak self] in self?.browseTapped() }),
+            (browseTitle, browseModifier.glyph, { [weak self] in self?.browseTapped() }),
         ]
 
         // Plain container, not NSStackView: `.fillEqually` mangles 1pt
@@ -354,8 +358,13 @@ final class LaunchOpenHUDController: NSObject {
         panel.setFrameOrigin(origin)
     }
 
-    private func installKeyMonitor() {
+    private func installKeyMonitor(initialModifiers: NSEvent.ModifierFlags) {
         let modifierFlag = browseModifier.flag
+        lastGlobalFlags = initialModifiers
+        if let modifierFlag, lastGlobalFlags.contains(modifierFlag) {
+            browseTapped()
+            return
+        }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             guard let self else { return event }
             switch event.type {
@@ -385,7 +394,6 @@ final class LaunchOpenHUDController: NSObject {
 
         // Global modifier-only monitor covers nonactivating HUDs without
         // observing foreground-app keyDown events.
-        lastGlobalFlags = NSEvent.modifierFlags
         if let modifierFlag {
             globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged]) { [weak self] event in
                 guard let self else { return }
@@ -396,15 +404,12 @@ final class LaunchOpenHUDController: NSObject {
                     browseTapped()
                 }
             }
-
-            // Catch modifiers held before the HUD installs monitors.
-            if lastGlobalFlags.contains(modifierFlag) {
-                browseTapped()
-            }
         }
     }
 
     private func startCountdown() {
+        // Installing the key monitor can synchronously choose Browse for a held modifier.
+        guard !didFinish else { return }
         startDate = Date()
         let timer = Timer(timeInterval: 1.0 / 30.0,
                           target: self,
@@ -453,6 +458,7 @@ final class LaunchOpenHUDController: NSObject {
         didFinish = true
         timer?.invalidate()
         timer = nil
+        startDate = nil
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil

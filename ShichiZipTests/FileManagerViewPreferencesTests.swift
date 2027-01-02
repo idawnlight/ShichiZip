@@ -7,8 +7,8 @@ import XCTest
 #endif
 
 final class FileManagerViewPreferencesTests: XCTestCase {
-    func testListViewInfoRoundTripsPerFolderType() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testListViewInfoRoundTripsPerFolderType() {
+        let defaults = PreferencesStore()
         let fileSystemInfo = FileManagerViewPreferences.ListViewInfo(
             sortKey: "size",
             ascending: false,
@@ -42,8 +42,8 @@ final class FileManagerViewPreferencesTests: XCTestCase {
                        archiveInfo)
     }
 
-    func testListViewInfoRoundTripsDynamicColumnIDs() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testListViewInfoRoundTripsDynamicColumnIDs() {
+        let defaults = PreferencesStore()
         let dynamicColumnID = FileManagerColumnID(rawValue: "hostOS")
         let info = FileManagerViewPreferences.ListViewInfo(
             sortKey: dynamicColumnID.rawValue,
@@ -63,8 +63,8 @@ final class FileManagerViewPreferencesTests: XCTestCase {
                        info)
     }
 
-    func testRemoveAllListViewInfosKeepsUnrelatedDefaults() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testRemoveAllListViewInfosKeepsUnrelatedDefaults() {
+        let defaults = PreferencesStore()
         let info = FileManagerViewPreferences.ListViewInfo(
             sortKey: "name",
             ascending: true,
@@ -238,7 +238,7 @@ final class FileManagerViewPreferencesTests: XCTestCase {
     }
 
     func testStoredListViewColumnWidthUsesSavedValidWidth() throws {
-        let defaults = try makeIsolatedDefaults()
+        let defaults = PreferencesStore()
         let folderTypeID = FileManagerViewPreferences.fileSystemListViewFolderTypeID
         let info = FileManagerViewPreferences.ListViewInfo(
             sortKey: "name",
@@ -257,8 +257,8 @@ final class FileManagerViewPreferencesTests: XCTestCase {
                        sizeColumn.minWidth)
     }
 
-    func testStoredListViewColumnOrderIDsDeduplicateAndAppendAvailableColumns() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testStoredListViewColumnOrderIDsDeduplicateAndAppendAvailableColumns() {
+        let defaults = PreferencesStore()
         let folderTypeID = FileManagerViewPreferences.fileSystemListViewFolderTypeID
         let info = FileManagerViewPreferences.ListViewInfo(
             sortKey: "name",
@@ -282,8 +282,8 @@ final class FileManagerViewPreferencesTests: XCTestCase {
         XCTAssertEqual(Array(orderIDs.prefix(4)), [.size, .name, .modified, .created])
     }
 
-    func testRestoredListViewColumnMoveUsesSavedOrder() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testRestoredListViewColumnMoveUsesSavedOrder() {
+        let defaults = PreferencesStore()
         let folderTypeID = FileManagerViewPreferences.fileSystemListViewFolderTypeID
         let info = FileManagerViewPreferences.ListViewInfo(
             sortKey: "name",
@@ -309,8 +309,8 @@ final class FileManagerViewPreferencesTests: XCTestCase {
         XCTAssertEqual(move?.to, 0)
     }
 
-    func testRestoredListViewColumnMoveReturnsNilWhenColumnIsAlreadyPlaced() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testRestoredListViewColumnMoveReturnsNilWhenColumnIsAlreadyPlaced() {
+        let defaults = PreferencesStore()
         let folderTypeID = FileManagerViewPreferences.fileSystemListViewFolderTypeID
         let info = FileManagerViewPreferences.ListViewInfo(
             sortKey: "name",
@@ -377,8 +377,8 @@ final class FileManagerViewPreferencesTests: XCTestCase {
                        second.string(from: Date(timeIntervalSince1970: 1_713_635_445)))
     }
 
-    func testTimestampsFollowSystemRegionByDefault() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testTimestampsFollowSystemRegionByDefault() {
+        let defaults = PreferencesStore()
         let reference = DateFormatter()
         reference.locale = .current
         reference.dateStyle = .medium
@@ -391,8 +391,8 @@ final class FileManagerViewPreferencesTests: XCTestCase {
         XCTAssertTrue(formatter.doesRelativeDateFormatting)
     }
 
-    func testFixedTimestampFormatRemainsAvailable() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testFixedTimestampFormatRemainsAvailable() {
+        let defaults = PreferencesStore()
         defaults.set(false, forKey: "FileManager.TimestampSystemFormat")
 
         let formatter = ArchivePreviewPreferences.makeListDateFormatter(defaults: defaults)
@@ -406,7 +406,7 @@ final class FileManagerViewPreferencesTests: XCTestCase {
         let date = Date(timeIntervalSince1970: 1_713_635_445.123456)
 
         for (level, digits) in [(3, 7), (4, 9)] {
-            let defaults = try makeIsolatedDefaults()
+            let defaults = PreferencesStore()
             defaults.set(level, forKey: "FileManager.TimestampLevel")
 
             let formatted = ArchivePreviewPreferences
@@ -421,8 +421,8 @@ final class FileManagerViewPreferencesTests: XCTestCase {
         }
     }
 
-    func testSystemTimestampFormatStillHonoursUTC() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testSystemTimestampFormatStillHonoursUTC() {
+        let defaults = PreferencesStore()
         defaults.set(true, forKey: "FileManager.TimestampUTC")
 
         let formatter = ArchivePreviewPreferences.makeListDateFormatter(defaults: defaults)
@@ -436,21 +436,11 @@ final class FileManagerViewPreferencesTests: XCTestCase {
             "MMM d, y 'at' H:mm:ss.SSSSSSS",
         )
     }
-
-    private func makeIsolatedDefaults() throws -> UserDefaults {
-        let suiteName = "FileManagerViewPreferencesTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        addTeardownBlock {
-            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
-        }
-        return defaults
-    }
 }
 
 final class FileManagerWindowPreferencesTests: XCTestCase {
-    func testRememberWindowFrameDefaultsOffAndRoundTrips() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testRememberWindowFrameDefaultsOffAndRoundTrips() {
+        let defaults = PreferencesStore()
 
         XCTAssertFalse(FileManagerWindowPreferences.remembersWindowFrame(defaults: defaults))
 
@@ -461,8 +451,8 @@ final class FileManagerWindowPreferencesTests: XCTestCase {
         XCTAssertFalse(FileManagerWindowPreferences.remembersWindowFrame(defaults: defaults))
     }
 
-    func testSavedWindowFrameRoundTrips() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testSavedWindowFrameRoundTrips() {
+        let defaults = PreferencesStore()
         let frame = NSRect(x: 120, y: 240, width: 1120, height: 720)
 
         FileManagerWindowPreferences.setSavedWindowFrame(frame, defaults: defaults)
@@ -470,8 +460,8 @@ final class FileManagerWindowPreferencesTests: XCTestCase {
         XCTAssertEqual(FileManagerWindowPreferences.savedWindowFrame(defaults: defaults), frame)
     }
 
-    func testSavedWindowFrameIgnoresInvalidFrames() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testSavedWindowFrameIgnoresInvalidFrames() {
+        let defaults = PreferencesStore()
 
         FileManagerWindowPreferences.setSavedWindowFrame(NSRect(x: 0, y: 0, width: 0, height: 720),
                                                          defaults: defaults)
@@ -481,8 +471,8 @@ final class FileManagerWindowPreferencesTests: XCTestCase {
         XCTAssertNil(FileManagerWindowPreferences.savedWindowFrame(defaults: defaults))
     }
 
-    func testResetSavedWindowFrameKeepsRememberOption() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testResetSavedWindowFrameKeepsRememberOption() {
+        let defaults = PreferencesStore()
 
         FileManagerWindowPreferences.setRemembersWindowFrame(true, defaults: defaults)
         FileManagerWindowPreferences.setSavedWindowFrame(NSRect(x: 120, y: 240, width: 1120, height: 720),
@@ -491,16 +481,6 @@ final class FileManagerWindowPreferencesTests: XCTestCase {
 
         XCTAssertNil(FileManagerWindowPreferences.savedWindowFrame(defaults: defaults))
         XCTAssertTrue(FileManagerWindowPreferences.remembersWindowFrame(defaults: defaults))
-    }
-
-    private func makeIsolatedDefaults() throws -> UserDefaults {
-        let suiteName = "FileManagerWindowPreferencesTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        addTeardownBlock {
-            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
-        }
-        return defaults
     }
 }
 

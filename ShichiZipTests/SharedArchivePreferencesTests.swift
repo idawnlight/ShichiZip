@@ -7,8 +7,8 @@ import XCTest
 #endif
 
 final class SharedArchivePreferencesTests: XCTestCase {
-    func testAppAndPreviewFormattersDoNotShareMutableInstances() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testAppAndPreviewFormattersDoNotShareMutableInstances() {
+        let defaults = PreferencesStore()
         defaults.set(false, forKey: "FileManager.TimestampSystemFormat")
         defaults.set(4, forKey: "FileManager.TimestampLevel")
         defaults.set(true, forKey: "FileManager.TimestampUTC")
@@ -26,8 +26,8 @@ final class SharedArchivePreferencesTests: XCTestCase {
                        "yyyy-MM-dd HH:mm:ss.SSSSSSSSS")
     }
 
-    func testNewPreviewFormatterReadsChangedTimestampPreferences() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testNewPreviewFormatterReadsChangedTimestampPreferences() {
+        let defaults = PreferencesStore()
         defaults.set(false, forKey: "FileManager.TimestampSystemFormat")
         defaults.set(0, forKey: "FileManager.TimestampLevel")
         let first = ArchivePreviewPreferences.makeListDateFormatter(defaults: defaults)
@@ -42,8 +42,8 @@ final class SharedArchivePreferencesTests: XCTestCase {
         XCTAssertEqual(first.dateFormat, "yyyy-MM-dd")
     }
 
-    func testReloadBundleRefreshesLanguageForAnotherPreview() throws {
-        let defaults = try makeIsolatedDefaults()
+    func testReloadBundleRefreshesLanguageForAnotherPreview() {
+        let defaults = PreferencesStore()
         defer { SZL10n.reloadBundle() }
 
         defaults.set("en", forKey: "LanguageOverride")
@@ -59,10 +59,82 @@ final class SharedArchivePreferencesTests: XCTestCase {
         XCTAssertEqual(SZL10n.string("app.fileManager.statusFiles"), "files")
     }
 
-    func testBundleReloadKeepsInjectedSuitesIsolatedAndClearsInvalidOverrides() throws {
-        let english = try makeIsolatedDefaults()
-        let chinese = try makeIsolatedDefaults()
-        let fallback = try makeIsolatedDefaults()
+    func testColonLabelsApplyConfiguredFormatAndSkipUnconfiguredLocales() {
+        let defaults = PreferencesStore()
+        defer { SZL10n.reloadBundle() }
+
+        for (language, suffix) in [("en", ":"), ("zh-Hans", "："), ("zh-Hant", "：")] {
+            defaults.set(language, forKey: "LanguageOverride")
+            SZL10n.reloadBundle(defaults: defaults)
+            XCTAssertNotEqual(SZL10n.string("app.labelColon", fallback: false), "app.labelColon", language)
+            for key in ["password.password", "column.path"] {
+                let bareLabel = SZL10n.string(key)
+                XCTAssertNotEqual(bareLabel, key)
+                let label = SZL10n.colonLabel(key)
+                XCTAssertEqual(label, bareLabel + suffix, language)
+                XCTAssertEqual(SZL10n.colonLabel(text: label), label, language)
+                XCTAssertEqual(SZL10n.strippingTrailingColon(label), bareLabel, language)
+            }
+            let opening = SZL10n.string("progress.opening")
+            XCTAssertEqual(SZL10n.colonLabel(text: opening), opening, language)
+        }
+
+        for language in ["fr", "he", "hy", "ps", "bn"] {
+            defaults.set(language, forKey: "LanguageOverride")
+            SZL10n.reloadBundle(defaults: defaults)
+            XCTAssertEqual(SZL10n.string("app.labelColon", fallback: false), "app.labelColon", language)
+            XCTAssertNil(SZL10n.resolvedString("app.labelColon", fallback: false), language)
+            for key in ["password.password", "column.path"] {
+                let bareLabel = SZL10n.string(key)
+                XCTAssertEqual(SZL10n.colonLabel(key), bareLabel, language)
+            }
+            let upstreamSpeed = SZL10n.string("progress.speed")
+            XCTAssertEqual(SZL10n.strippingTrailingColon(upstreamSpeed), upstreamSpeed, language)
+        }
+    }
+
+    func testLabelHelpersPreserveInteriorPunctuation() {
+        for colon in [":", "：", "︓", "﹕"] {
+            let label = "A:B\u{A0}\(colon)"
+            XCTAssertEqual(SZL10n.colonLabel(text: label), label)
+            XCTAssertEqual(SZL10n.strippingTrailingColon(" \(label)\n"), "A:B")
+        }
+        for ellipsis in ["…", "...", "."] {
+            XCTAssertEqual(SZL10n.strippingTrailingEllipsis("\t…A.B \(ellipsis)\n"), "…A.B")
+        }
+    }
+
+    func testUpstreamTemplatesInsertNamesAndCountsLiterally() {
+        let name = "%@-{0}.7z"
+        XCTAssertTrue(SZL10n.upstream("delete.askFile", name).contains(name))
+        let multiple = SZL10n.upstream("delete.askMultiple", 73)
+        XCTAssertTrue(multiple.contains("73"))
+        XCTAssertFalse(multiple.contains("{0}"))
+    }
+
+    func testUpstreamEscapesAreDecodedBeforeSubstitutingArguments() {
+        XCTAssertEqual(SZL10n.decodedUpstreamTemplate(#"one\r\ntwo\n\t{0}"#), "one\r\ntwo\n\t{0}")
+        let defaults = PreferencesStore()
+        defer { SZL10n.reloadBundle() }
+        let argument = #"\new\tab\r\n{0}%@.7z"#
+        for language in ["de", "ja", "fr", "ru"] {
+            defaults.set(language, forKey: "LanguageOverride")
+            SZL10n.reloadBundle(defaults: defaults)
+            for key in ["archive.cannotUpdateFile", "archive.fileModifiedUpdatePrompt", "split.confirmSmallVolume"] {
+                let template = SZL10n.string(key, fallback: false)
+                XCTAssertTrue(template.contains("\n"), "\(language): \(key)")
+                XCTAssertFalse(template.contains(#"\n"#), "\(language): \(key)")
+                let message = SZL10n.upstream(key, argument)
+                XCTAssertTrue(message.contains(argument), "\(language): \(key)")
+                XCTAssertEqual(message, template.replacing("{0}", with: argument))
+            }
+        }
+    }
+
+    func testBundleReloadKeepsInjectedSuitesIsolatedAndClearsInvalidOverrides() {
+        let english = PreferencesStore()
+        let chinese = PreferencesStore()
+        let fallback = PreferencesStore()
         defer { SZL10n.reloadBundle() }
 
         SZL10n.reloadBundle(defaults: fallback)
@@ -83,15 +155,5 @@ final class SharedArchivePreferencesTests: XCTestCase {
         english.removeObject(forKey: "LanguageOverride")
         SZL10n.reloadBundle(defaults: english)
         XCTAssertTrue(SZL10n.bundle === baseBundle)
-    }
-
-    private func makeIsolatedDefaults() throws -> UserDefaults {
-        let suiteName = "SharedArchivePreferencesTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        addTeardownBlock {
-            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
-        }
-        return defaults
     }
 }

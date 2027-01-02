@@ -121,29 +121,6 @@ private:
     UInt64& EntryProgress;
 };
 
-static bool IsPasswordFailure(Int32 result) {
-    // ZipCrypto and AES have short password verifiers. A wrong password can
-    // pass that check, then fail decoding or the final integrity check.
-    return result == NOperationResult::kWrongPassword
-        || result == NOperationResult::kCRCError
-        || result == NOperationResult::kDataError;
-}
-
-static HRESULT ReportValidationFailure(SZFolderExtractCallback* ui,
-    const UString& path, Int32 result, bool passwordWasValidated) {
-    if (passwordWasValidated && (result == NOperationResult::kCRCError || result == NOperationResult::kDataError)) {
-        // An entry-bound password is already proven. Preserve the integrity
-        // error rather than letting the legacy callback label it wrong password.
-        UString message = ToU(SZLocalizedString(result == NOperationResult::kCRCError
-                ? @"error.crcFailedGeneric"
-                : @"error.dataErrorGeneric"));
-        message += " : ";
-        message += path;
-        return static_cast<IFolderArchiveExtractCallback*>(ui)->MessageError(message);
-    }
-    return static_cast<IFolderArchiveExtractCallback*>(ui)->SetOperationResult(result, 1);
-}
-
 class SZZipEntryExtractionCallback final : public IArchiveExtractCallback,
                                            public ICryptoGetTextPassword,
                                            public CMyUnknownImp {
@@ -327,7 +304,8 @@ HRESULT SZPrepareZipPasswords(IInArchive* archive,
 
         unsigned nextCandidate = 0;
         UInt64 entryProgress = 0;
-        Int32 lastResult = NOperationResult::kWrongPassword;
+        Int32 lastResult = NOperationResult::kOK;
+        bool askedUserForCurrentEntry = false;
         for (;;) {
             RINOK(CheckCancellation(ui))
             if (nextCandidate == candidates.Values.Size()) {
@@ -335,21 +313,19 @@ HRESULT SZPrepareZipPasswords(IInArchive* archive,
                 if (!session.passwordRequestHandler) {
                     if (nextCandidate == 0)
                         return E_ABORT;
-                    return ReportValidationFailure(ui, entry.Path, lastResult, false);
+                    return extractionUI->SetOperationResult(lastResult, 1);
                 }
                 NSString* password = nil;
-                NSString* message = [NSString stringWithFormat:
-                        SZLocalizedString(@"app.archive.password.enterForEntry"),
-                    ToNS(ui->ArchivePath), ToNS(entry.Path)];
-                if (nextCandidate > 0) {
-                    message = [NSString stringWithFormat:@"%@\n\n%@",
-                        SZLocalizedString(@"error.wrongPasswordGeneric"), message];
-                }
-                if (![session requestPasswordWithTitle:SZLocalizedString(@"password.enterPassword")
-                                               message:message
-                                          initialValue:nil
-                                              password:&password])
+                SZOperationPasswordRequest* request = [[SZOperationPasswordRequest alloc]
+                        initWithTitle:SZLocalizedString(@"password.enterPassword")
+                              message:nil
+                          archivePath:ToNS(ui->ArchivePath)
+                            entryPath:ToNS(entry.Path)
+                         initialValue:nil
+                    retryAfterFailure:askedUserForCurrentEntry];
+                if (![session requestPassword:request password:&password])
                     return E_ABORT;
+                askedUserForCurrentEntry = true;
                 // A repeated answer may be a user correcting their next input;
                 // prompt again without needlessly decoding with a failed secret.
                 candidates.Add(password ?: @"");
@@ -374,11 +350,10 @@ HRESULT SZPrepareZipPasswords(IInArchive* archive,
                 break;
             }
 
-            const bool wasBound = boundPassword && *boundPassword == candidate;
-            if (!IsPasswordFailure(lastResult)
-                || (wasBound && lastResult != NOperationResult::kWrongPassword))
-                return ReportValidationFailure(ui, entry.Path, lastResult, wasBound);
-            if (wasBound)
+            // CRC/data failures are integrity errors, not a rejected password.
+            if (lastResult != NOperationResult::kWrongPassword)
+                return extractionUI->SetOperationResult(lastResult, 1);
+            if (boundPassword && *boundPassword == candidate)
                 passwords.ForgetEntry(entry.Index);
         }
         completedBeforeEntry = AddProgressBytes(completedBeforeEntry, entry.Size);

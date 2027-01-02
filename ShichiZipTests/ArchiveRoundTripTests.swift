@@ -105,25 +105,54 @@ final class ArchiveRoundTripTests: XCTestCase {
                                         removableOnly: Bool,
                                         _ body: () throws -> Void) throws
     {
-        let defaults = SZSharedUserDefaults.defaults
+        let store = SZSharedUserDefaults.defaults
+        guard store.inMemory else { return XCTFail("Compression tests require in-memory preferences") }
         let keys: [SZSettingsKey] = [.workDirMode, .workDirPath, .workDirRemovableOnly]
-        let previousValues = keys.map { ($0.rawValue, defaults.object(forKey: $0.rawValue)) }
-        defaults.set(mode, forKey: SZSettingsKey.workDirMode.rawValue)
-        defaults.set(path, forKey: SZSettingsKey.workDirPath.rawValue)
-        defaults.set(removableOnly, forKey: SZSettingsKey.workDirRemovableOnly.rawValue)
-        defer {
-            for (key, value) in previousValues {
-                if let value {
-                    defaults.set(value, forKey: key)
-                } else {
-                    defaults.removeObject(forKey: key)
-                }
-            }
-        }
+        let original = keys.map { ($0.rawValue, store.object(forKey: $0.rawValue)) }
+        defer { for (key, value) in original { store.set(value, forKey: key) } }
+        store.set(mode, forKey: SZSettingsKey.workDirMode.rawValue)
+        store.set(path, forKey: SZSettingsKey.workDirPath.rawValue)
+        store.set(removableOnly, forKey: SZSettingsKey.workDirRemovableOnly.rawValue)
         try body()
     }
 
     // MARK: - Unencrypted round-trip
+
+    @MainActor
+    func testIndependent7zInputsAndSingleUnencryptedZipInputRoundTripAsFlatFiles() throws {
+        for format in [SZArchiveFormat.format7z, .formatZip] {
+            let root = try makeTemporaryDirectory(named: "flat-roundtrip")
+            var payloads = ["input.txt": "One — 新\n"]
+            if format == .format7z { payloads["second.txt"] = "Two\0\n" }
+            let inputs = try writePayloads(payloads, into: root)
+            let url = root.appendingPathComponent(format == .format7z ? "out.7z" : "out.zip")
+            let dialog = CompressDialogController(sourceURLs: inputs, baseDirectory: root,
+                                                  singleSourceIsDirectory: false, preferenceDefaults: PreferencesStore())
+            let form = dialog.prepareContentController()
+            form.selectFormat(named: url.pathExtension)
+            dialog.formatChanged(nil)
+            form.setArchivePath(url.path)
+            let result = try dialog.commitCurrentSelectionForTesting()
+            XCTAssertEqual(result.archiveURL, url)
+            XCTAssertEqual(result.settings.format, format)
+            XCTAssertNil(result.settings.password)
+            XCTAssertEqual(result.settings.encryption, .none)
+            try SZArchive.create(atPath: result.archiveURL.path, fromPaths: inputs.map(\.path), settings: result.settings, session: nil)
+            let archive = SZArchive()
+            try archive.open(atPath: url.path, session: nil)
+            defer { archive.close() }
+            XCTAssertEqual(archive.entries().map(\.path).sorted(), payloads.keys.sorted())
+            let output = root.appendingPathComponent("extracted", isDirectory: true)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+            let settings = SZExtractionSettings()
+            settings.pathMode = .fullPaths
+            try archive.extract(toPath: output.path, settings: settings, session: nil)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path).sorted(), payloads.keys.sorted())
+            for (name, payload) in payloads {
+                XCTAssertEqual(try Data(contentsOf: output.appendingPathComponent(name)), Data(payload.utf8))
+            }
+        }
+    }
 
     func testUnencrypted7zRoundTripPreservesPayloadBytes() throws {
         let tempRoot = try makeTemporaryDirectory(named: "roundtrip-7z")

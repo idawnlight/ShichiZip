@@ -2,37 +2,47 @@ import XCTest
 
 /// Tests for the compress (Add to Archive) dialog.
 final class CompressDialogUITests: ShichiZipUITestCase {
-    override var additionalLaunchArguments: [String] {
-        [
-            "-LanguageOverride", "en",
-            "-FileManager.ExtractSplitDestination", "YES",
-            "-MoveArchiveToTrashAfterExtraction", "NO",
-            "-RevealAfterTransfer", "NO",
-        ]
+    func testAddOptionsValidationRoundTripsAndWarningAcknowledgement() throws {
+        let longPath = try makeTemporaryDirectory(named: String(repeating: "long-compress-path-", count: 7))
+        try createTextFile(at: longPath.appending(component: "file1.txt"))
+        try launch(preferences: ["FileManager.ExtractSplitDestination": true])
+        navigateLeftPane(to: longPath.path)
+        let file = leftPaneTable.cells.staticTexts["file1.txt"]
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        file.click()
+        step("Add and cancel: long path, slider and password controls") { checkAddAndCancel(checkControls) }
+        try step("Reopen Add: accept advanced options, reject later edits with Escape") {
+            try checkAddAndCancel(checkAdvancedOptions)
+        }
+        try step("Reopen Add: reject mismatched passwords without dismissing the form") {
+            try checkAddAndCancel(checkValidation)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: longPath.path), ["file1.txt"])
+        XCTAssertEqual(app.state, .runningForeground)
+        try step("Add two files as 7z, open the archive and extract both through File") {
+            try checkRoundTrip(format: "7z", payloads: ["alpha.txt": "alpha content", "beta.txt": "beta content"])
+        }
+        try step("Add a single file as ZIP, reopen and extract its contents") {
+            try checkRoundTrip(format: "zip", payloads: ["data.txt": "zip test data"])
+        }
+        try step("Acknowledge a real unreadable input and inspect the committed ZIP", checkUnreadableInput)
     }
 
-    func testCompressDialogAppears() throws {
-        let tempDir = try makeTemporaryDirectory(named: "compress")
-        try createTextFile(at: tempDir.appendingPathComponent("file1.txt"))
+    private var archivePathField: XCUIElement { app.comboBoxes["compress.archivePath"] }
 
-        navigateLeftPane(to: tempDir.path)
-
-        let table = leftPaneTable
-        XCTAssertTrue(table.waitForExistence(timeout: 10))
-
-        let fileCell = table.cells.staticTexts["file1.txt"]
-        XCTAssertTrue(fileCell.waitForExistence(timeout: 5))
-        fileCell.click()
-
-        // Trigger Add to Archive via menu
+    private func checkAddAndCancel(_ check: () throws -> Void) rethrows {
         app.menuBars.menuBarItems["File"].click()
         app.menuBars.menuBarItems["File"].menus.menuItems["Add"].click()
+        XCTAssertTrue(archivePathField.waitForExistence(timeout: 5))
+        try check()
+        let cancel = app.buttons["modal.button.0"]
+        XCTAssertTrue(cancel.isHittable)
+        cancel.click()
+        waitForRemoval(archivePathField)
+        XCTAssertTrue(leftPaneTable.isHittable)
+    }
 
-        // Verify dialog appeared with expected controls
-        let archivePathField = app.comboBoxes.matching(identifier: "compress.archivePath").firstMatch
-        XCTAssertTrue(archivePathField.waitForExistence(timeout: 5),
-                      "Compress dialog archive path field should appear")
-
+    private func checkControls() {
         let formatPopup = app.popUpButtons.matching(identifier: "compress.format").firstMatch
         XCTAssertTrue(formatPopup.exists, "Format popup should exist")
 
@@ -42,58 +52,51 @@ final class CompressDialogUITests: ShichiZipUITestCase {
         let methodPopup = app.popUpButtons.matching(identifier: "compress.method").firstMatch
         XCTAssertTrue(methodPopup.exists, "Method popup should exist")
 
-        // Cancel
-        let cancelButton = app.buttons.matching(identifier: "modal.button.0").firstMatch
-        XCTAssertTrue(cancelButton.exists)
-        cancelButton.click()
+        let slider = app.sliders["compress.levelSlider"]
+        XCTAssertTrue(slider.exists)
+        XCTAssertGreaterThan(slider.frame.width, 0)
+        let show = app.checkBoxes["compress.showPassword"]
+        let encrypt = app.checkBoxes["compress.encryptNames"]
+        XCTAssertTrue(show.exists && encrypt.exists)
+        let gap = encrypt.frame.minY - show.frame.maxY
+        XCTAssertGreaterThanOrEqual(gap, 0)
+        XCTAssertLessThanOrEqual(gap, 12)
+        let path = app.staticTexts["compress.sourcePath"]
+        XCTAssertTrue(path.exists)
+        let browse = app.buttons["compress.browseButton"]
+        XCTAssertTrue(browse.isHittable)
+        XCTAssertLessThan(path.frame.maxX, browse.frame.maxX)
+        XCTAssertTrue(app.buttons["compress.advancedOptions"].isHittable)
     }
 
-    func testCompressDialogCancelDoesNotCrash() throws {
-        let tempDir = try makeTemporaryDirectory(named: "compressCancel")
-        try createTextFile(at: tempDir.appendingPathComponent("data.txt"))
-
-        navigateLeftPane(to: tempDir.path)
-        let table = leftPaneTable
-        XCTAssertTrue(table.waitForExistence(timeout: 10))
-
-        let fileCell = table.cells.staticTexts["data.txt"]
-        XCTAssertTrue(fileCell.waitForExistence(timeout: 5))
-        fileCell.click()
-
-        for _ in 0 ..< 3 {
-            app.menuBars.menuBarItems["File"].click()
-            app.menuBars.menuBarItems["File"].menus.menuItems["Add"].click()
-
-            let archivePathField = app.comboBoxes.matching(identifier: "compress.archivePath").firstMatch
-            XCTAssertTrue(archivePathField.waitForExistence(timeout: 5))
-
-            let cancelButton = app.buttons.matching(identifier: "modal.button.0").firstMatch
-            cancelButton.click()
-
-            usleep(300_000)
+    private func checkAdvancedOptions() throws {
+        let advanced = app.buttons["compress.advancedOptions"]
+        let option = app.checkBoxes["compress.advanced.preserveAccessTime"]
+        XCTAssertTrue(advanced.waitForExistence(timeout: 5))
+        XCTAssertEqual(advanced.title, "Advanced Options…")
+        advanced.click()
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        let titles = app.sheets.staticTexts.matching(identifier: "modal.title").allElementsBoundByIndex
+            .map { $0.value as? String ?? $0.label }
+        XCTAssertTrue(titles.contains("Advanced Options"))
+        XCTAssertFalse(titles.contains("Advanced Options…"))
+        let initial = try XCTUnwrap(option.value as? Int)
+        option.click()
+        app.buttons["OK"].click()
+        waitForRemoval(option)
+        for _ in 0 ..< 2 {
+            XCTAssertTrue(advanced.isHittable)
+            advanced.click()
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            XCTAssertEqual(option.value as? Int, 1 - initial)
+            option.click()
+            app.typeKey(.escape, modifierFlags: [])
+            waitForRemoval(option)
         }
-
-        XCTAssertTrue(app.state == .runningForeground)
     }
 
-    func testCompressValidationFailureKeepsDialogOpen() throws {
-        let tempDir = try makeTemporaryDirectory(named: "compressValidation")
-        try createTextFile(at: tempDir.appendingPathComponent("data.txt"))
-
-        navigateLeftPane(to: tempDir.path)
-        let table = leftPaneTable
-        XCTAssertTrue(table.waitForExistence(timeout: 10))
-
-        let fileCell = table.cells.staticTexts["data.txt"]
-        XCTAssertTrue(fileCell.waitForExistence(timeout: 5))
-        fileCell.click()
-
-        app.menuBars.menuBarItems["File"].click()
-        app.menuBars.menuBarItems["File"].menus.menuItems["Add"].click()
-
-        let archivePathField = app.comboBoxes.matching(identifier: "compress.archivePath").firstMatch
-        XCTAssertTrue(archivePathField.waitForExistence(timeout: 5))
-
+    private func checkValidation() throws {
+        let target = try XCTUnwrap(archivePathField.value as? String)
         let securePasswordField = app.secureTextFields.matching(identifier: "compress.password").firstMatch
         let plainPasswordField = app.textFields.matching(identifier: "compress.passwordPlain").firstMatch
         let passwordField = securePasswordField.waitForExistence(timeout: 2) && securePasswordField.isHittable
@@ -121,56 +124,28 @@ final class CompressDialogUITests: ShichiZipUITestCase {
                       "Validation errors should be presented without dismissing the Compress dialog")
         XCTAssertTrue(archivePathField.exists,
                       "Compress dialog should remain open after failed validation")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target))
+        let form = app.sheets.containing(.comboBox, identifier: "compress.archivePath").firstMatch
+        let error = form.sheets.containing(.staticText, identifier: "Passwords do not match").firstMatch
+        XCTAssertTrue(error.exists)
+        let acknowledge = error.buttons["modal.button.0"]
+        XCTAssertEqual(acknowledge.title, "OK")
+        acknowledge.click()
+        waitForRemoval(errorTitle)
+        XCTAssertEqual(archivePathField.value as? String, target)
+        XCTAssertTrue(passwordField.isHittable)
     }
 
-    // MARK: - Compress & Verify via App
-
-    /// Compresses multiple files as .7z, opens the resulting archive
-    /// in the app, and verifies the entries appear in the file list.
-    /// Then extracts from the open archive and checks the files on disk.
-    func testCompressAs7zAndVerify() throws {
-        let tempDir = try makeTemporaryDirectory(named: "compress7z")
-        try createTextFile(at: tempDir.appendingPathComponent("alpha.txt"), content: "alpha content")
-        try createTextFile(at: tempDir.appendingPathComponent("beta.txt"), content: "beta content")
-
-        let archivePath = try compressFiles(["alpha.txt", "beta.txt"],
-                                            in: tempDir,
-                                            format: "7z")
-        XCTAssertTrue(archivePath.hasSuffix(".7z"), "Should produce .7z, got: \(archivePath)")
-
-        verifyArchiveContents(archivePath: archivePath,
-                              expectedFiles: ["alpha.txt", "beta.txt"])
-
-        // Extract via the app and verify file content
-        let extractDir = try extractViaApp(archivePath: archivePath)
-
-        let alphaContent = try String(contentsOf: extractDir.appendingPathComponent("alpha.txt"), encoding: .utf8)
-        let betaContent = try String(contentsOf: extractDir.appendingPathComponent("beta.txt"), encoding: .utf8)
-        XCTAssertEqual(alphaContent, "alpha content")
-        XCTAssertEqual(betaContent, "beta content")
+    private func checkRoundTrip(format: String, payloads: [String: String]) throws {
+        let directory = try makeTemporaryDirectory(named: "RoundTrip-\(format)")
+        for (name, text) in payloads { try createTextFile(at: directory.appending(component: name), content: text) }
+        let names = payloads.keys.sorted()
+        let archive = try compressFiles(names, in: directory, format: format)
+        XCTAssertTrue(archive.hasSuffix(".\(format)"))
+        verifyArchiveContents(archivePath: archive, expectedFiles: names)
+        let output = try extractViaApp(archivePath: archive)
+        try checkFiles(payloads, in: output)
     }
-
-    /// Compresses a file as .zip, opens it in the app, and verifies
-    /// the entry appears. Then extracts and checks content.
-    func testCompressAsZipAndVerify() throws {
-        let tempDir = try makeTemporaryDirectory(named: "compressZip")
-        try createTextFile(at: tempDir.appendingPathComponent("data.txt"), content: "zip test data")
-
-        let archivePath = try compressFiles(["data.txt"],
-                                            in: tempDir,
-                                            format: "zip")
-        XCTAssertTrue(archivePath.hasSuffix(".zip"), "Should produce .zip, got: \(archivePath)")
-
-        verifyArchiveContents(archivePath: archivePath,
-                              expectedFiles: ["data.txt"])
-
-        let extractDir = try extractViaApp(archivePath: archivePath)
-
-        let content = try String(contentsOf: extractDir.appendingPathComponent("data.txt"), encoding: .utf8)
-        XCTAssertEqual(content, "zip test data")
-    }
-
-    // MARK: - Helpers
 
     /// Selects files in the left pane, opens the Add dialog, optionally
     /// changes format, clicks OK, and waits for the archive to appear.
@@ -209,8 +184,10 @@ final class CompressDialogUITests: ShichiZipUITestCase {
         formatPopup.click()
         formatPopup.menuItems[format].click()
 
-        let archivePath = archivePathField.value as? String ?? ""
-        XCTAssertFalse(archivePath.isEmpty)
+        let changed = NSPredicate(format: "value ENDSWITH %@", ".\(format)")
+        wait(for: [XCTNSPredicateExpectation(predicate: changed, object: archivePathField)], timeout: 5)
+        let archivePath = try XCTUnwrap(archivePathField.value as? String)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: archivePath))
 
         // Click OK
         let okButton = app.buttons.matching(identifier: "modal.button.1").firstMatch
@@ -220,6 +197,7 @@ final class CompressDialogUITests: ShichiZipUITestCase {
         // Wait for the archive to appear on disk
         XCTAssertTrue(waitForFile(at: URL(fileURLWithPath: archivePath)),
                       "Archive should be created at \(archivePath)")
+        waitForTransferToFinish()
         return archivePath
     }
 
@@ -281,18 +259,7 @@ final class CompressDialogUITests: ShichiZipUITestCase {
         XCTAssertTrue(extractButton.exists)
         extractButton.click()
 
-        // Wait for extraction to complete
-        let deadline = Date().addingTimeInterval(15)
-        var found = false
-        while Date() < deadline {
-            let contents = (try? FileManager.default.contentsOfDirectory(atPath: outputDir.path)) ?? []
-            if !contents.isEmpty {
-                found = true; break
-            }
-            usleep(500_000)
-        }
-        XCTAssertTrue(found, "Extraction should produce files in \(outputDir.path)")
-
+        waitForRemoval(destinationField)
         return outputDir
     }
 }

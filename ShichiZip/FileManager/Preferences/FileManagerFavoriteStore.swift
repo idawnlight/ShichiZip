@@ -3,7 +3,7 @@ import Foundation
 enum FileManagerFavoriteStore {
     static let slotCount = 10
 
-    private static var defaults: UserDefaults {
+    private static var defaults: PreferencesStore {
         SZSharedUserDefaults.defaults
     }
 

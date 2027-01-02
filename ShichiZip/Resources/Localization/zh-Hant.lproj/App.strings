@@ -1,19 +1,19 @@
 "app.choose" = "選擇";
 "app.chooseDestination" = "選擇目的地資料夾：";
+"app.labelColon" = "%@：";
 "app.optional" = "選用";
-"app.reenterPassword" = "重新輸入密碼";
+
+"app.about.bundleIdLabel" = "識別碼";
+"app.about.coreLabel" = "核心";
 
 "app.archive.error.addSourcesDifferentFolders" = "加入已開啟壓縮檔的所有項目都必須來自同一個資料夾。";
 "app.archive.error.cancelled" = "已取消";
-"app.archive.error.compressionCancelled" = "壓縮已取消";
 "app.archive.error.compressionFailedFormat" = "壓縮失敗 (0x%08X)";
 "app.archive.error.errorNumberPrefix" = "錯誤 #";
 "app.archive.error.extractionFailed" = "解壓縮失敗";
 "app.archive.error.failedToInitCodecs" = "無法初始化編解碼器";
 "app.archive.error.failedToOpenFormat" = "無法開啟壓縮檔 (0x%08X)";
 "app.archive.error.hashFailed" = "雜湊值計算失敗";
-"app.archive.error.hashOpenFailed" = "無法開啟檔案進行雜湊值計算。";
-"app.archive.error.hashScanFailed" = "無法掃描檔案進行雜湊值計算。";
 "app.archive.error.invalidItemName" = "壓縮檔項目名稱無效。";
 "app.archive.error.invalidItemSelection" = "壓縮檔項目選取無效。";
 "app.archive.error.invalidOpenType" = "壓縮檔開啟類型無效：%@";
@@ -23,11 +23,10 @@
 "app.archive.error.missingNestedArchive" = "找不到已更新的內層壓縮檔。";
 "app.archive.error.missingWindowsSFX" = "應用程式套件中缺少 Windows 自解壓縮檔 (SFX) 模組。";
 "app.archive.error.operationCancelled" = "操作已取消";
-"app.archive.error.operationFailedFormat" = "操作失敗 (0x%08X)";
 "app.archive.error.sfxCannotSplitVolumes" = "Windows 自解壓縮檔 (SFX) 無法分割成多個分卷。";
 "app.archive.error.sfxUnsupportedMethod" = "所選壓縮方法不支援 Windows 自解壓縮檔 (SFX)。";
+"app.archive.error.testFailed" = "壓縮檔測試失敗";
 "app.archive.error.zipPasswordRequiresEncryption" = "已提供密碼，但未選擇 Zip 加密方式。建立壓縮檔前，請指定要使用 AES-256 (建議) 或 ZipCrypto。";
-"app.archive.password.enterForArchive" = "輸入「%@」的密碼。";
 "app.archive.updateEncryption.none" = "無";
 "app.archive.updateEncryption.title" = "更新「%@」";
 
@@ -38,25 +37,36 @@
 "app.benchmark.insufficientMemory" = "記憶體不足";
 "app.benchmark.usableLimit" = "可用限制：%@ MB";
 
+"app.compress.advancedOptions" = "進階選項…";
+"app.compress.error.enterArchivePath" = "請輸入壓縮檔路徑。";
+"app.compress.error.invalidThreadCount" = "執行緒數必須為正整數或 Auto。";
 "app.compress.excludeMacResources" = "排除 macOS 資源檔";
 "app.compress.excludeOfficeLockFiles" = "排除文件暫存檔";
 "app.compress.excludeOfficeLockFilesHelp" = "Word、WPS 等開啟文件時產生的 ~$*、.~* 檔案";
+"app.compress.memoryCompressingShort" = "壓縮需 %@";
+"app.compress.memoryCompressingWithLimit" = "壓縮需 %1$@ / 上限 %2$@";
+"app.compress.memoryDecompressingShort" = "解壓需 %@";
+"app.compress.memoryLimitShort" = "記憶體上限：";
 "app.compress.order" = "順序：";
+"app.compress.saveAs" = "輸出至：";
+"app.compress.section.performance" = "效能與記憶體預算";
+"app.compress.section.updateAndPaths" = "更新與路徑";
+"app.compress.section.volumes" = "分卷與參數";
+"app.compress.splitPlaceholder" = "例如 100M、4G";
+"app.compress.ultraPlusShort" = "極限+";
 
-"app.deleteTempFiles.deleteContents" = "要刪除「%@」及其所有內容嗎？";
-"app.deleteTempFiles.deleteFile" = "要刪除「%@」嗎？";
-"app.deleteTempFiles.deleteMultiple" = "要刪除 %d 個所選項目嗎？";
-"app.deleteTempFiles.deleting" = "正在刪除所選項目…";
-"app.deleteTempFiles.folder" = "資料夾：";
+"app.deleteTempFiles.columnItem" = "項目";
 "app.deleteTempFiles.item" = "個項目";
 "app.deleteTempFiles.items" = "個項目";
-"app.deleteTempFiles.loading" = "正在載入暫存檔…";
-"app.deleteTempFiles.title" = "刪除暫存檔";
+
+"app.dialog.archiveSizeLabel" = "壓縮檔大小：";
+"app.dialog.copied" = "已拷貝";
+"app.dialog.itemsLabel" = "項目：";
 
 "app.extract.createSeparateFolder" = "建立個別目的地資料夾";
-"app.extract.currentPaths" = "目前路徑";
 "app.extract.inheritQuarantine" = "繼承下載檔案的隔離屬性（若適用）";
 "app.extract.moveToTrash" = "解壓縮後將壓縮檔移到垃圾桶";
+"app.extract.recoveryLocation" = "請在以下資料夾中查看已保留的檔案：\n%@";
 "app.extract.separateFolder" = "個別資料夾：";
 
 "app.fileManager.action.addingFilesToArchive" = "正在將檔案加入壓縮檔";
@@ -73,8 +83,6 @@
 "app.fileManager.alert.thisArchiveFormat" = "這種壓縮檔格式";
 "app.fileManager.archiveTransfer.addMultiple" = "要將 %d 個項目加入壓縮檔嗎？";
 "app.fileManager.archiveTransfer.addSingle" = "要將「%@」加入壓縮檔嗎？";
-"app.fileManager.archiveTransfer.archive" = "壓縮檔：%@";
-"app.fileManager.archiveTransfer.folder" = "資料夾：%@";
 "app.fileManager.archiveTransfer.moveMultiple" = "要將 %d 個項目移到壓縮檔嗎？";
 "app.fileManager.archiveTransfer.moveSingle" = "要將「%@」移到壓縮檔嗎？";
 "app.fileManager.archiveTransfer.replaceWarning" = "該位置中同名的現有項目將被取代，且不再另行提醒。";
@@ -95,20 +103,12 @@
 "app.fileManager.enterFolderName" = "輸入資料夾名稱。";
 "app.fileManager.enterFullScreen" = "進入全螢幕";
 "app.fileManager.error.cannotExtractSelected" = "所選壓縮檔項目無法解壓縮。";
-"app.fileManager.error.fileAlreadyExists" = "名稱為「%@」的檔案已存在。";
 "app.fileManager.error.nestedArchiveDirty" = "這個內層壓縮檔已在另一個窗格或視窗中有尚未儲存的變更。再次開啟前，請先關閉該已修改的檔案。";
 "app.fileManager.error.nestedArchiveSyncFailed" = "無法同步內層壓縮檔，因為找不到其暫存檔。";
 "app.fileManager.error.noAppToOpen" = "沒有可用來開啟「%@」的應用程式。";
 "app.fileManager.error.noArchiveItemsToExtract" = "沒有可解壓縮的壓縮檔項目。";
 "app.fileManager.error.noArchiveOpen" = "未開啟任何壓縮檔。";
-"app.fileManager.error.pathNotFound" = "路徑「%@」不存在。";
-"app.fileManager.error.selectArchiveItems" = "請先選取一或多個壓縮檔項目。";
-"app.fileManager.error.trashFailedFirstFailure" = "第一個失敗項目：「%@」：%@";
-"app.fileManager.error.trashFailedReason" = "無法將 %d/%d 個所選項目移到垃圾桶。";
-"app.fileManager.error.trashFailedTitle" = "無法將 %d 個項目移到垃圾桶。";
-"app.fileManager.error.unableToCreate" = "無法建立「%@」。";
 "app.fileManager.fileManager" = "檔案管理器";
-"app.fileManager.operationNotAvailable" = "操作無法使用";
 "app.fileManager.quickLook.cannotPreview" = "目前選取項目無法預覽。";
 "app.fileManager.quickLook.cannotPreviewArchive" = "目前選取的壓縮檔項目無法預覽。";
 "app.fileManager.quickLook.combinedSizeLimit" = "目前選取項目的壓縮檔快速查看預覽限制為 %@。所選檔案總計 %@。";
@@ -137,7 +137,6 @@
 "app.fileManager.suspendedDescription" = "窗格已關閉。按一下下方按鈕，或在位址列輸入路徑以重新開啟。";
 "app.fileManager.testOK" = "測試正常";
 
-"app.launchOpen.action.browse" = "瀏覽";
 "app.launchOpen.action.extractNow" = "立即解壓縮";
 "app.launchOpen.countdown" = "將在 %d 秒後自動解壓縮。";
 "app.launchOpen.title.many" = "正在開啟 %d 個壓縮檔";
@@ -205,9 +204,7 @@
 "app.settings.launchOpen.cancelWindow" = "取消等待時間：";
 "app.settings.launchOpen.cancelWindow.secondsSuffix" = "秒";
 "app.settings.launchOpen.extractImmediately" = "立即解壓縮（自動解壓縮）";
-"app.settings.launchOpen.modifier.none" = "無";
 "app.settings.launchOpen.modifierToInvert" = "改為瀏覽的輔助鍵：";
-"app.settings.launchOpen.revealAfterExtract" = "完成後在 Finder 中顯示解壓縮項目";
 "app.settings.launchOpen.showContents" = "顯示內容";
 "app.settings.limitTo" = "限制為";
 "app.settings.makeDefault" = "設為預設";
@@ -216,6 +213,7 @@
 "app.settings.noDefaultApp" = "沒有預設 App";
 "app.settings.noMatchingFileTypes" = "沒有符合的檔案類型";
 "app.settings.openFinderQuickActionsSettings" = "開啟 Finder 快速動作設定";
+"app.settings.preferStandaloneDialogWindows" = "將表單與對話框作為獨立視窗開啟";
 "app.settings.preset" = "預設組合";
 "app.settings.quickActionsDescription" = "開啟「系統設定」中的 Finder 快速動作頁面，並檢查 %@ 的快速動作目前是否已啟用。";
 "app.settings.quickActionsNote" = "Finder 快速動作的啟用狀態由 macOS 在「系統設定」中管理。";
@@ -243,7 +241,6 @@
 "app.settings.workingFolderTitle" = "暫存壓縮檔的工作資料夾：";
 
 "app.shortcut.openSelectedItem" = "開啟所選項目";
-"app.shortcut.quickLook" = "快速查看";
 "app.shortcut.switchPanes" = "切換窗格";
 "app.shortcut.toggleDualPane" = "切換雙窗格";
 "app.shortcut.toggleHiddenFiles" = "切換隱藏檔顯示";
@@ -252,24 +249,74 @@
 "app.view.systemTimeFormat" = "系統格式";
 "app.view.unifiedToolbarStyle" = "融合工具列樣式";
 
-"checksum.calculating" = "正在計算雜湊值...";
-"checksum.crcData" = "資料的 CRC 雜湊值：";
-"checksum.crcDataNames" = "資料及名稱的 CRC 雜湊值：";
-"checksum.information" = "雜湊值資訊";
+"archive.cannotOpenEncryptedWrongPassword" = "無法開啟加密的壓縮檔「{0}」。密碼錯誤？";
+"archive.cannotOpenFileAsArchive" = "無法開啟壓縮檔「{0}」";
+"archive.cannotUpdateFile" = "無法更新檔案「{0}」。";
+"archive.fileAlreadyExists" = "名稱為「{0}」的檔案已存在。";
+
+"benchmark.memoryUsage" = "記憶體使用：";
+"benchmark.passes" = "輪數：";
+
+"checksum.calculating" = "正在計算雜湊值…";
 
 "column.checksum" = "雜湊值";
 
+"compress.archive" = "壓縮檔：";
+"compress.archiveFormat" = "格式：";
 "compress.browse" = "瀏覽…";
+"compress.compressionLevel" = "等級：";
+"compress.compressionMethod" = "方法：";
 "compress.cpuThreads" = "CPU 執行緒：";
 "compress.createSFX" = "建立 Windows 自解壓縮檔 (SFX)";
+"compress.dictionarySize" = "字典大小：";
+"compress.encryptionMethod" = "加密方法：";
+"compress.parameters" = "參數：";
+"compress.solidBlockSize" = "結實區塊：";
+"compress.updateMode" = "更新模式：";
+"compress.wordSize" = "字組大小：";
+
+"delete.askFile" = "要刪除「{0}」嗎？";
+"delete.askFolder" = "要刪除「{0}」及其所有內容嗎？";
+"delete.askMultiple" = "要刪除 {0} 個所選項目嗎？";
+"delete.deleting" = "正在刪除…";
 
 "edit.deselectAll" = "取消全選";
 
+"extract.extractTo" = "解壓縮至：";
+"extract.overwriteMode" = "覆寫模式：";
+"extract.pathMode" = "路徑模式：";
+
+"fileop.copying" = "正在複製…";
+"fileop.moving" = "正在移動…";
+"fileop.renaming" = "正在重新命名…";
+
 "menu.calculateChecksum" = "計算雜湊值";
+"menu.copyTo" = "複製到…";
+"menu.moveTo" = "移動到…";
+
+"password.enterPasswordPrompt" = "輸入密碼：";
+"password.reenterPassword" = "重新輸入密碼：";
+
+"progress.elapsedTime" = "已用時間：";
+"progress.errors" = "錯誤數：";
+"progress.opening" = "正在開啟…";
+"progress.processed" = "已處理：";
+"progress.remainingTime" = "剩餘時間：";
+"progress.scanning" = "正在掃描…";
+"progress.speed" = "速度：";
 
 "settings.current" = "目前資料夾";
+"settings.languageLabel" = "介面語言：";
+"settings.specified" = "指定位置：";
 
 "shell.openArchive" = "開啟壓縮檔…";
 
+"split.toVolumesBytes" = "分卷大小：";
+
+"time.timestampPrecision" = "時間戳記精確度：";
+
+"tools.deleteTempFiles" = "刪除暫存檔案…";
+
+"view.foldersHistory" = "資料夾歷程記錄…";
 "view.showHiddenFiles" = "顯示隱藏檔";
 "view.upOneLevel" = "前往上一層";

@@ -9,6 +9,10 @@ struct FileSystemTransferEngine {
 
     enum Outcome: Equatable {
         case completed
+        /// An existing directory matched an empty tree. Nothing was skipped or written.
+        case unchanged
+        /// Some children were transferred, but the source still contains skipped items.
+        case partiallyCompleted
         case incomplete
         case cancelled
     }
@@ -17,39 +21,6 @@ struct FileSystemTransferEngine {
         case overwrite
         case skip
         case cancel
-    }
-
-    enum TransferError: LocalizedError {
-        case unsupportedItem(URL)
-        case incompatibleItemKinds(source: URL, destination: URL)
-        case copiedItemKindChanged(URL)
-        case directoryFinalizationFailed(destination: URL, operationError: Error, metadataError: Error)
-
-        var errorDescription: String? {
-            switch self {
-            case .unsupportedItem:
-                "The item type is not supported by this file operation."
-            case .incompatibleItemKinds:
-                "A directory cannot replace a non-directory item, or vice versa."
-            case .copiedItemKindChanged:
-                "The copied item does not have the expected type."
-            case .directoryFinalizationFailed:
-                "The directory operation and metadata finalization both failed."
-            }
-        }
-
-        var failureReason: String? {
-            switch self {
-            case let .unsupportedItem(url):
-                url.path
-            case let .incompatibleItemKinds(source, destination):
-                "\(source.path) and \(destination.path) have incompatible types."
-            case let .copiedItemKindChanged(url):
-                url.path
-            case let .directoryFinalizationFailed(destination, operationError, metadataError):
-                "\(operationError.localizedDescription) Metadata for \(destination.path) also failed: \(metadataError.localizedDescription)"
-            }
-        }
     }
 
     private enum ItemKind: Equatable {
@@ -80,6 +51,25 @@ struct FileSystemTransferEngine {
     {
         self.fileManager = fileManager
         self.renameItem = renameItem
+    }
+
+    /// Rename without replacing an existing item. Foundation's Move variant of error 516
+    /// describes the source instead of the conflicting destination.
+    func renameWithoutReplacing(from sourceURL: URL, to destinationURL: URL) throws {
+        guard let code = renameItem(sourceURL, destinationURL) else { return }
+        let collision = CocoaError(.fileWriteFileExists, userInfo: [
+            NSFilePathErrorKey: destinationURL.path,
+            NSURLErrorKey: destinationURL,
+        ])
+        guard code != EEXIST else { throw collision }
+
+        // Let FileManager handle cross-volume moves, unsupported exclusive renames and
+        // native errors. A conflict can still occur during this fallback.
+        do {
+            try fileManager.moveItem(at: sourceURL, to: destinationURL)
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            throw collision
+        }
     }
 
     func transfer(from sourceURL: URL,
@@ -116,14 +106,14 @@ struct FileSystemTransferEngine {
         }
 
         if sourceItem.identity == destinationItem.identity {
-            return .completed
+            // An alias or hard link names an existing item; nothing was written or moved.
+            return .incomplete
         }
 
         let sourceIsDirectory = sourceItem.kind == .directory
         let destinationIsDirectory = destinationItem.kind == .directory
         guard sourceIsDirectory == destinationIsDirectory else {
-            throw TransferError.incompatibleItemKinds(source: sourceURL,
-                                                      destination: destinationURL)
+            throw posixError(sourceIsDirectory ? ENOTDIR : EISDIR, path: destinationURL)
         }
 
         if sourceIsDirectory {
@@ -237,6 +227,7 @@ struct FileSystemTransferEngine {
         do {
             outcome = try transferDirectoryContents(from: sourceURL,
                                                     to: destinationURL,
+                                                    createdDestination: true,
                                                     operation: removeSource ? .move : .copy,
                                                     session: session,
                                                     resolveConflict: resolveConflict)
@@ -250,9 +241,9 @@ struct FileSystemTransferEngine {
                                           to: destinationURL)
         } catch {
             if let operationError {
-                throw TransferError.directoryFinalizationFailed(destination: destinationURL,
-                                                                operationError: operationError,
-                                                                metadataError: error)
+                throw Self.directoryFinalizationError(destination: destinationURL,
+                                                      operationError: operationError,
+                                                      metadataError: error)
             }
             throw error
         }
@@ -279,10 +270,11 @@ struct FileSystemTransferEngine {
     {
         let outcome = try transferDirectoryContents(from: sourceURL,
                                                     to: destinationURL,
+                                                    createdDestination: false,
                                                     operation: operation,
                                                     session: session,
                                                     resolveConflict: resolveConflict)
-        if operation == .move, outcome == .completed {
+        if operation == .move, outcome == .completed || outcome == .unchanged {
             if session.shouldCancel() {
                 return .cancelled
             }
@@ -293,6 +285,7 @@ struct FileSystemTransferEngine {
 
     private func transferDirectoryContents(from sourceURL: URL,
                                            to destinationURL: URL,
+                                           createdDestination: Bool,
                                            operation: Operation,
                                            session: SZOperationSession,
                                            resolveConflict: (URL, URL) -> ConflictResolution) throws -> Outcome
@@ -300,7 +293,8 @@ struct FileSystemTransferEngine {
         let childURLs = try fileManager.contentsOfDirectory(at: sourceURL,
                                                             includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
-        var outcome = Outcome.completed
+        var wroteItem = createdDestination
+        var skippedItem = false
 
         for childURL in childURLs {
             if session.shouldCancel() {
@@ -316,15 +310,21 @@ struct FileSystemTransferEngine {
                                                 resolveConflict: resolveConflict)
             switch childOutcome {
             case .completed:
+                wroteItem = true
+            case .unchanged:
                 break
+            case .partiallyCompleted:
+                wroteItem = true
+                skippedItem = true
             case .incomplete:
-                outcome = .incomplete
+                skippedItem = true
             case .cancelled:
                 return .cancelled
             }
         }
 
-        return outcome
+        if skippedItem { return wroteItem ? .partiallyCompleted : .incomplete }
+        return wroteItem ? .completed : .unchanged
     }
 
     private func copyLeaf(from sourceURL: URL,
@@ -353,7 +353,7 @@ struct FileSystemTransferEngine {
                              path: destinationURL)
         }
         guard try item(at: destinationURL)?.kind == expectedKind else {
-            throw TransferError.copiedItemKindChanged(destinationURL)
+            throw posixError(EIO, path: destinationURL)
         }
     }
 
@@ -450,7 +450,7 @@ struct FileSystemTransferEngine {
         case mode_t(S_IFLNK):
             kind = .symbolicLink
         default:
-            throw TransferError.unsupportedItem(url)
+            throw posixError(ENOTSUP, path: url)
         }
         return Item(kind: kind, status: status)
     }
@@ -515,6 +515,15 @@ struct FileSystemTransferEngine {
             }
         }
         return result == 0 ? nil : (errno == 0 ? EIO : errno)
+    }
+
+    static func directoryFinalizationError(destination: URL,
+                                           operationError: Error,
+                                           metadataError: Error) -> NSError
+    {
+        szFileOperationError(operationError, fallbackURL: destination,
+                             recoverySuggestion: metadataError.localizedDescription,
+                             secondaryError: metadataError)
     }
 
     private func posixError(_ code: Int32,

@@ -263,7 +263,7 @@ extension FileManagerWindowController: NSToolbarDelegate {
 
 /// Keep the system's vertical geometry and use 11pt visual horizontal text margins.
 private final class FileManagerTitlePathCell: NSTextFieldCell {
-    // AppKit renders text and positions the field editor with 2pt lineFragmentPadding inside drawingRect.
+    /// AppKit renders text and positions the field editor with 2pt lineFragmentPadding inside drawingRect.
     private static let horizontalDrawingInset: CGFloat = 9
 
     private func textRect(_ rect: NSRect, in bounds: NSRect) -> NSRect {
@@ -388,7 +388,7 @@ final class FileManagerPathToolbar: NSObject, NSToolbarDelegate {
     private weak var window: NSWindow?
     private let originalToolbar: NSToolbar?
     private let originalTitleVisibility: NSWindow.TitleVisibility
-    private let toolbar = NSToolbar(identifier: "FileManagerPathToolbar")
+    private let toolbar = NSToolbar(identifier: FileManagerToolbarPreferences.identifier("FileManagerPathToolbar"))
     private let item = NSToolbarItem(itemIdentifier: FileManagerPathToolbar.pathItem)
     private let widthLimit: NSLayoutConstraint
 

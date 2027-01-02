@@ -33,6 +33,17 @@ struct FileAssociation: Identifiable {
 
     static let excludedTypeIdentifiers: Set<String> = ["public.data"]
 
+    static func filter(_ associations: [FileAssociation], matching searchText: String) -> [FileAssociation] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard !query.isEmpty else { return associations }
+        return associations.filter { association in
+            association.displayName.localizedCaseInsensitiveContains(query)
+                || association.fileExtensions.contains { $0.localizedCaseInsensitiveContains(query) }
+                || association.contentTypeIdentifiers.contains { $0.localizedCaseInsensitiveContains(query) }
+        }
+    }
+
     static func supportedDocumentTypes(bundle: Bundle = .main) -> [FileAssociation] {
         supportedDocumentTypes(infoDictionary: bundle.infoDictionary ?? [:])
     }

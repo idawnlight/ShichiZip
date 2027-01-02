@@ -28,11 +28,17 @@ struct ExtractDialogResultBuilder {
     let baseDirectory: URL
 
     init(baseDirectory: URL) {
-        self.baseDirectory = baseDirectory.standardizedFileURL
+        self.baseDirectory = URL(filePath: baseDirectory.path, directoryHint: .isDirectory)
     }
 
-    func buildResult(from state: ExtractDialogState) throws -> ExtractDialogResolvedResult {
-        let baseDestinationURL = try resolveDestinationDirectoryURL(from: state.destinationPath)
+    func buildResult(from state: ExtractDialogState) throws(CocoaError) -> ExtractDialogResolvedResult {
+        let baseDestinationURL = try lexicalBaseURL(from: state.destinationPath)
+        if FileManager.default.szExistingItemKind(at: baseDestinationURL) == .nonDirectory {
+            throw CocoaError(.fileWriteUnknown, userInfo: [
+                NSFilePathErrorKey: baseDestinationURL.path,
+                NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTDIR)),
+            ])
+        }
         let destinationURL = try state.destinationFolder.destinationURL(in: baseDestinationURL)
         let result = ExtractDialogResult(destinationURL: destinationURL,
                                          overwriteMode: state.overwriteMode,
@@ -51,107 +57,50 @@ struct ExtractDialogResultBuilder {
         rawValue.isEmpty ? nil : rawValue
     }
 
-    private func resolveDestinationDirectoryURL(from enteredPath: String) throws -> URL {
+    func lexicalBaseURL(from enteredPath: String) throws(CocoaError) -> URL {
         let trimmedPath = enteredPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPath.isEmpty else {
-            throw NSError(domain: NSCocoaErrorDomain,
-                          code: NSFileNoSuchFileError,
-                          userInfo: [NSLocalizedDescriptionKey: SZL10n.string("fileop.selectDestination")])
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: SZL10n.string("fileop.selectDestination")])
         }
-
-        let standardizedURL = szStandardizedFileURL(fromUserPath: trimmedPath,
-                                                    relativeTo: baseDirectory)
-        if let itemKind = FileManager.default.szExistingItemKind(at: standardizedURL) {
-            guard itemKind == .directory else {
-                throw NSError(domain: NSCocoaErrorDomain,
-                              code: NSFileWriteInvalidFileNameError,
-                              userInfo: [
-                                  NSFilePathErrorKey: standardizedURL.path,
-                                  NSLocalizedDescriptionKey: "The destination path must be a folder.",
-                              ])
-            }
-            return standardizedURL
-        }
-
-        return standardizedURL
+        guard !trimmedPath.contains("\0") else { throw CocoaError(.fileWriteInvalidFileName) }
+        return szStandardizedFileURL(fromUserPath: trimmedPath, relativeTo: baseDirectory, directoryHint: .isDirectory)
     }
 }
 
 @MainActor
-final class ExtractDialogContentController: NSObject {
-    @MainActor
-    private final class DestinationPicker: NSObject {
-        private weak var ownerWindow: NSWindow?
-        private weak var pathField: NSComboBox?
-        private let baseDirectory: URL
-
-        init(ownerWindow: NSWindow?,
-             pathField: NSComboBox,
-             baseDirectory: URL)
-        {
-            self.ownerWindow = ownerWindow
-            self.pathField = pathField
-            self.baseDirectory = baseDirectory.standardizedFileURL
-        }
-
-        @objc func browse(_: Any?) {
-            let panel = NSOpenPanel()
-            panel.canChooseFiles = false
-            panel.canChooseDirectories = true
-            panel.canCreateDirectories = true
-            panel.prompt = SZL10n.string("app.choose")
-            panel.message = SZL10n.string("app.chooseDestination")
-            panel.directoryURL = suggestedDirectoryURL()
-
-            panel.szBeginSheetOrRunModal(for: ownerWindow) { [weak self] response in
-                guard response == .OK, let url = panel.url else {
-                    return
-                }
-                self?.pathField?.stringValue = url.standardizedFileURL.path
-            }
-        }
-
-        private func suggestedDirectoryURL() -> URL {
-            guard let pathField else {
-                return baseDirectory
-            }
-
-            let currentValue = pathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !currentValue.isEmpty else {
-                return baseDirectory
-            }
-
-            let standardizedURL = szStandardizedFileURL(fromUserPath: currentValue,
-                                                        relativeTo: baseDirectory)
-            if let itemKind = FileManager.default.szExistingItemKind(at: standardizedURL) {
-                return itemKind == .directory ? standardizedURL : standardizedURL.deletingLastPathComponent()
-            }
-
-            return standardizedURL.deletingLastPathComponent()
-        }
-    }
-
-    private let baseDirectory: URL
+final class ExtractDialogContentController: NSObject, NSTextFieldDelegate, NSComboBoxDelegate {
+    let resultBuilder: ExtractDialogResultBuilder
+    private var previewBase: (path: String, url: URL?)?
     private let pathModeOptions: [ExtractDialogOption<SZPathMode>]
     private let overwriteModeOptions: [ExtractDialogOption<SZOverwriteMode>]
     private let sourceArchiveAvailableForMoveToTrash: Bool
     private let sourceArchiveAvailableForQuarantineInheritance: Bool
-    private let pathField = NSComboBox(frame: NSRect(x: 0, y: 0, width: 260, height: 26))
+
+    private let pathField = SZAlignedComboBox(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
     private let browseButton = NSButton(title: SZL10n.string("compress.browse"), target: nil, action: nil)
+    private let destinationFolderControl: ExtractDestinationFolderControl
+    private let resolvedPathPreviewLabel = DialogLayout.makeLabel("",
+                                                                  size: 11.5,
+                                                                  color: .secondaryLabelColor,
+                                                                  monospaced: true,
+                                                                  selectable: true)
     private let pathModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let overwriteModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let destinationFolderControl: ExtractDestinationFolderControl
-    private let passwordField = SZPasswordField(value: "", placeholder: SZL10n.string("app.optional"), accessibilityIdentifier: "extract.password")
+    private let passwordField = SZPasswordField(value: "",
+                                                placeholder: SZL10n.string("app.optional"),
+                                                accessibilityIdentifier: "extract.password")
     private let showPasswordCheckbox = NSButton(checkboxWithTitle: SZL10n.string("password.showPassword"), target: nil, action: nil)
     private let ntSecurityCheckbox = NSButton(checkboxWithTitle: SZL10n.string("extract.restoreSecurity"), target: nil, action: nil)
     private let eliminateDuplicatesCheckbox = NSButton(checkboxWithTitle: SZL10n.string("extract.eliminateDuplication"), target: nil, action: nil)
     private let moveArchiveToTrashCheckbox = NSButton(checkboxWithTitle: SZL10n.string("app.extract.moveToTrash"), target: nil, action: nil)
     private let inheritDownloadedFileQuarantineCheckbox = NSButton(checkboxWithTitle: SZL10n.string("app.extract.inheritQuarantine"), target: nil, action: nil)
     private let revealAfterExtractInFileManagerCheckbox = NSButton(checkboxWithTitle: SZL10n.string("app.fileManager.revealAfterExtract"), target: nil, action: nil)
-    private var destinationPicker: DestinationPicker?
+    private var destinationPicker: DirectoryDestinationPicker?
+    private var destinationRow: NSStackView!
 
     private(set) var view = NSView()
     private(set) var state: ExtractDialogState
+    private(set) var preferredContentWidth: CGFloat = 460
 
     var preferredFirstResponder: NSView {
         pathField
@@ -168,7 +117,7 @@ final class ExtractDialogContentController: NSObject {
         self.state = state
         self.pathModeOptions = pathModeOptions
         self.overwriteModeOptions = overwriteModeOptions
-        self.baseDirectory = baseDirectory.standardizedFileURL
+        resultBuilder = ExtractDialogResultBuilder(baseDirectory: baseDirectory)
         self.sourceArchiveAvailableForMoveToTrash = sourceArchiveAvailableForMoveToTrash
         self.sourceArchiveAvailableForQuarantineInheritance = sourceArchiveAvailableForQuarantineInheritance
         destinationFolderControl = ExtractDestinationFolderControl(value: state.destinationFolder,
@@ -177,17 +126,21 @@ final class ExtractDialogContentController: NSObject {
         super.init()
 
         configureControls(destinationHistoryEntries: destinationHistoryEntries)
-        view = makeAccessoryView()
+        view = makeContentView()
         updatePasswordVisibilityUI(moveFocus: false)
+        refreshResolvedPathPreview()
     }
 
     func attach(to ownerWindow: NSWindow?) {
-        let picker = DestinationPicker(ownerWindow: ownerWindow,
-                                       pathField: pathField,
-                                       baseDirectory: baseDirectory)
+        let picker = DirectoryDestinationPicker(ownerWindow: ownerWindow,
+                                                pathField: pathField,
+                                                baseDirectory: resultBuilder.baseDirectory)
+        { [weak self] in
+            self?.refreshResolvedPathPreview()
+        }
         destinationPicker = picker
         browseButton.target = picker
-        browseButton.action = #selector(DestinationPicker.browse(_:))
+        browseButton.action = #selector(DirectoryDestinationPicker.browse(_:))
     }
 
     func updateStateFromControls() {
@@ -208,35 +161,65 @@ final class ExtractDialogContentController: NSObject {
         state.revealAfterExtractInFileManager = revealAfterExtractInFileManagerCheckbox.state == .on
     }
 
-    private func configureControls(destinationHistoryEntries: [String]) {
-        pathField.isEditable = true
-        pathField.usesDataSource = false
-        pathField.completes = false
-        pathField.addItems(withObjectValues: destinationHistoryEntries)
-        pathField.stringValue = state.destinationPath
-        pathField.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        pathField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        pathField.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
-        pathField.setAccessibilityIdentifier("extract.destinationPath")
+    func controlTextDidChange(_: Notification) {
+        refreshResolvedPathPreview()
+    }
 
-        browseButton.bezelStyle = .rounded
-        browseButton.setContentHuggingPriority(.required, for: .horizontal)
-        browseButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        browseButton.setAccessibilityIdentifier("extract.browseButton")
+    func comboBoxSelectionDidChange(_: Notification) {
+        // Read AppKit's final field value on the next turn, including in an app-modal loop.
+        RunLoop.main.perform(inModes: [.default, .modalPanel]) { [weak self] in
+            MainActor.assumeIsolated { self?.refreshResolvedPathPreview() }
+        }
+    }
+
+    private func configureControls(destinationHistoryEntries: [String]) {
+        destinationRow = DialogLayout.configurePathComboRow(
+            pathField: pathField,
+            browseButton: browseButton,
+            initialPath: state.destinationPath,
+            historyEntries: destinationHistoryEntries,
+            fieldIdentifier: "extract.destinationPath",
+            browseIdentifier: "extract.browseButton",
+            delegate: self,
+        )
+
+        destinationFolderControl.onChange = { [weak self] in
+            self?.refreshResolvedPathPreview()
+        }
+
+        resolvedPathPreviewLabel.usesSingleLineMode = true
+        resolvedPathPreviewLabel.lineBreakMode = .byTruncatingMiddle
+        resolvedPathPreviewLabel.setAccessibilityIdentifier("extract.resolvedPath")
+        resolvedPathPreviewLabel.cell?.wraps = false
+        resolvedPathPreviewLabel.setContentCompressionResistancePriority(.init(49), for: .horizontal)
+
+        for popup in [pathModePopup, overwriteModePopup] {
+            popup.translatesAutoresizingMaskIntoConstraints = false
+            popup.setContentCompressionResistancePriority(.required, for: .vertical)
+            popup.setContentHuggingPriority(.required, for: .vertical)
+        }
 
         pathModeOptions.forEach { pathModePopup.addItem(withTitle: $0.title) }
         select(state.pathMode, in: pathModePopup, options: pathModeOptions)
-        pathModePopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 280).isActive = true
         pathModePopup.setAccessibilityIdentifier("extract.pathMode")
 
         overwriteModeOptions.forEach { overwriteModePopup.addItem(withTitle: $0.title) }
         select(state.overwriteMode, in: overwriteModePopup, options: overwriteModeOptions)
-        overwriteModePopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 280).isActive = true
         overwriteModePopup.setAccessibilityIdentifier("extract.overwriteMode")
 
         passwordField.stringValue = state.password
-        passwordField.widthAnchor.constraint(equalToConstant: 300).isActive = true
-        passwordField.heightAnchor.constraint(equalToConstant: 24).isActive = true
+
+        for checkbox in [
+            showPasswordCheckbox,
+            ntSecurityCheckbox,
+            eliminateDuplicatesCheckbox,
+            moveArchiveToTrashCheckbox,
+            inheritDownloadedFileQuarantineCheckbox,
+            revealAfterExtractInFileManagerCheckbox,
+        ] {
+            checkbox.translatesAutoresizingMaskIntoConstraints = false
+            checkbox.setContentCompressionResistancePriority(.required, for: .vertical)
+        }
 
         showPasswordCheckbox.target = self
         showPasswordCheckbox.action = #selector(showPasswordToggled(_:))
@@ -251,96 +234,111 @@ final class ExtractDialogContentController: NSObject {
 
         moveArchiveToTrashCheckbox.state = state.moveArchiveToTrashAfterExtraction ? .on : .off
         moveArchiveToTrashCheckbox.isEnabled = sourceArchiveAvailableForMoveToTrash
-        moveArchiveToTrashCheckbox.alphaValue = sourceArchiveAvailableForMoveToTrash ? 1.0 : 0.55
         moveArchiveToTrashCheckbox.setAccessibilityIdentifier("extract.moveToTrash")
 
         inheritDownloadedFileQuarantineCheckbox.state = state.inheritDownloadedFileQuarantine ? .on : .off
         inheritDownloadedFileQuarantineCheckbox.isEnabled = sourceArchiveAvailableForQuarantineInheritance
-        inheritDownloadedFileQuarantineCheckbox.alphaValue = sourceArchiveAvailableForQuarantineInheritance ? 1.0 : 0.55
         inheritDownloadedFileQuarantineCheckbox.setAccessibilityIdentifier("extract.inheritQuarantine")
 
         revealAfterExtractInFileManagerCheckbox.state = state.revealAfterExtractInFileManager ? .on : .off
         revealAfterExtractInFileManagerCheckbox.setAccessibilityIdentifier("extract.revealInFinder")
     }
 
-    private func makeAccessoryView() -> NSView {
-        let pathRow = NSStackView(views: [pathField, browseButton])
-        pathRow.orientation = .horizontal
-        pathRow.alignment = .centerY
-        pathRow.spacing = 8
-        pathRow.distribution = .fill
+    private func makeContentView() -> NSView {
+        let extractToTitle = SZL10n.string("extract.extractTo")
+        let separateFolderTitle = SZL10n.string("app.extract.separateFolder")
+        let pathModeTitle = SZL10n.string("extract.pathMode")
+        let overwriteModeTitle = SZL10n.string("extract.overwriteMode")
+        let passwordTitle = SZL10n.colonLabel("password.password")
 
-        let formStack = NSStackView(views: [
-            makeFormRow(label: SZL10n.string("extract.extractTo"), control: pathRow),
-            makeFormRow(label: SZL10n.string("app.extract.separateFolder"), control: destinationFolderControl.view),
-            makeFormRow(label: SZL10n.string("extract.pathMode"), control: pathModePopup),
-            makeFormRow(label: SZL10n.string("extract.overwriteMode"), control: overwriteModePopup),
-            makeFormRow(label: SZL10n.string("password.password") + ":", control: passwordField),
-        ])
-        formStack.orientation = .vertical
-        formStack.alignment = .leading
-        formStack.spacing = 10
+        let formLabels = [extractToTitle, separateFolderTitle, pathModeTitle, overwriteModeTitle, passwordTitle]
+        let labelWidth = min(144, formLabels.reduce(CGFloat(96)) { max($0, DialogLayout.measureLabelWidth($1)) })
 
-        let passwordOptionsRow = NSStackView(views: [NSView(), showPasswordCheckbox])
-        passwordOptionsRow.orientation = .horizontal
-        passwordOptionsRow.alignment = .centerY
-        passwordOptionsRow.spacing = 12
-        passwordOptionsRow.distribution = .fill
-        passwordOptionsRow.views.first?.widthAnchor.constraint(equalToConstant: 128).isActive = true
-        formStack.addArrangedSubview(passwordOptionsRow)
+        let checkboxWidths = [
+            eliminateDuplicatesCheckbox.title,
+            inheritDownloadedFileQuarantineCheckbox.title,
+            ntSecurityCheckbox.title,
+            revealAfterExtractInFileManagerCheckbox.title,
+            moveArchiveToTrashCheckbox.title,
+        ].map { DialogLayout.measureLabelWidth($0, size: 13) + 28 }
 
-        let optionsLabel = NSTextField(labelWithString: SZL10n.string("compress.options"))
-        optionsLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        let minControlWidth: CGFloat = 316
+        let contentWidth = max(labelWidth + 10 + minControlWidth, checkboxWidths.max() ?? 400)
+        let controlWidth = contentWidth - labelWidth - 10
+        preferredContentWidth = contentWidth
 
-        let optionsStack = NSStackView(views: [
-            revealAfterExtractInFileManagerCheckbox,
-            moveArchiveToTrashCheckbox,
+        destinationRow.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+
+        destinationFolderControl.view.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+        resolvedPathPreviewLabel.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+
+        let targetGrid = DialogLayout.makeFormGrid(labelWidth: labelWidth,
+                                                   controlWidth: controlWidth,
+                                                   rowSpacing: 9,
+                                                   columnSpacing: 10)
+        DialogLayout.addLabeledRow(to: targetGrid,
+                                   label: DialogLayout.makeFormLabel(extractToTitle, maxWidth: labelWidth),
+                                   control: destinationRow,
+                                   accessibilityTarget: pathField)
+        DialogLayout.addLabeledRow(to: targetGrid,
+                                   label: DialogLayout.makeFormLabel(separateFolderTitle, maxWidth: labelWidth),
+                                   control: destinationFolderControl.view)
+        let previewRow = targetGrid.addRow(with: [NSGridCell.emptyContentView, resolvedPathPreviewLabel])
+        previewRow.topPadding = -3
+
+        pathModePopup.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+        overwriteModePopup.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+        passwordField.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+
+        let strategyGrid = DialogLayout.makeFormGrid(labelWidth: labelWidth,
+                                                     controlWidth: controlWidth,
+                                                     rowSpacing: 9,
+                                                     columnSpacing: 10)
+        DialogLayout.addLabeledRow(to: strategyGrid,
+                                   label: DialogLayout.makeFormLabel(pathModeTitle, maxWidth: labelWidth),
+                                   control: pathModePopup)
+        DialogLayout.addLabeledRow(to: strategyGrid,
+                                   label: DialogLayout.makeFormLabel(overwriteModeTitle, maxWidth: labelWidth),
+                                   control: overwriteModePopup)
+        DialogLayout.addLabeledRow(to: strategyGrid,
+                                   label: DialogLayout.makeFormLabel(passwordTitle, maxWidth: labelWidth),
+                                   control: passwordField)
+        let showPwdRow = strategyGrid.addRow(with: [NSGridCell.emptyContentView, showPasswordCheckbox])
+        showPwdRow.topPadding = -2
+
+        let optionsChecks = DialogLayout.vStack([
+            eliminateDuplicatesCheckbox,
             inheritDownloadedFileQuarantineCheckbox,
             ntSecurityCheckbox,
-            eliminateDuplicatesCheckbox,
-        ])
-        optionsStack.orientation = .vertical
-        optionsStack.alignment = .leading
-        optionsStack.spacing = 8
+            DialogLayout.makeHorizontalSeparator(width: contentWidth),
+            revealAfterExtractInFileManagerCheckbox,
+            moveArchiveToTrashCheckbox,
+        ], spacing: 8)
+        let optionsSection = DialogLayout.vStack([
+            DialogLayout.makeSectionHeading(SZL10n.string("compress.options")),
+            optionsChecks,
+        ], spacing: 8)
 
-        let contentStack = NSStackView(views: [formStack, optionsLabel, optionsStack])
-        contentStack.orientation = .vertical
-        contentStack.alignment = .leading
-        contentStack.spacing = 12
-        contentStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let wrapper = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 320))
-        wrapper.translatesAutoresizingMaskIntoConstraints = false
-        wrapper.addSubview(contentStack)
-
-        NSLayoutConstraint.activate([
-            wrapper.widthAnchor.constraint(equalToConstant: 520),
-            contentStack.topAnchor.constraint(equalTo: wrapper.topAnchor),
-            contentStack.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
-            contentStack.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor),
-            contentStack.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor),
-        ])
-
-        return wrapper
+        let root = DialogLayout.vStack([
+            targetGrid,
+            DialogLayout.makeHorizontalSeparator(width: contentWidth),
+            strategyGrid,
+            DialogLayout.makeHorizontalSeparator(width: contentWidth),
+            optionsSection,
+        ], spacing: 13)
+        root.widthAnchor.constraint(greaterThanOrEqualToConstant: contentWidth).isActive = true
+        return root
     }
 
-    private func makeFormRow(label title: String, control: NSView) -> NSView {
-        let label = makeLabel(title)
-        label.alignment = .right
-        label.widthAnchor.constraint(equalToConstant: 128).isActive = true
-
-        let row = NSStackView(views: [label, control])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 12
-        row.distribution = .fill
-        return row
-    }
-
-    private func makeLabel(_ title: String) -> NSTextField {
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 12, weight: .medium)
-        return label
+    private func refreshResolvedPathPreview() {
+        let path = pathField.stringValue
+        if previewBase?.path != path {
+            previewBase = (path, try? resultBuilder.lexicalBaseURL(from: path))
+        }
+        let destination = previewBase?.url.flatMap { try? destinationFolderControl.value.lexicalDestinationURL(in: $0) }
+        let preview = destination?.path(percentEncoded: false)
+        resolvedPathPreviewLabel.stringValue = preview ?? ""
+        resolvedPathPreviewLabel.toolTip = preview
     }
 
     private func select<Value>(_ value: Value,

@@ -42,11 +42,46 @@ final class FileManagerTitleFieldLookupTests: XCTestCase, NSToolbarDelegate {
         XCTAssertNil(window.titleField())
     }
 
+    func testPathEditorPreservesEachNativeDisplayModeAndTheOriginalToolbar() throws {
+        for mode in [NSToolbar.DisplayMode.iconAndLabel, .labelOnly, .iconOnly] {
+            let window = makeWindow(titled: true)
+            defer { window.close() }
+            window.toolbarStyle = .unified
+            let original = try XCTUnwrap(window.toolbar)
+            original.allowsUserCustomization = true
+            original.autosavesConfiguration = false
+            original.displayMode = mode
+            // AppKit may normalize a requested mode for the current toolbar style.
+            let effectiveMode = original.displayMode
+            XCTAssertTrue(mode == effectiveMode || (mode == .labelOnly && effectiveMode == .iconAndLabel))
+            let visibility = window.titleVisibility
+            let field = FileManagerTitlePathField(path: "/fixture")
+            let editor = FileManagerPathToolbar(window: window, field: field)
+            editor.install()
+            let pathToolbar = try XCTUnwrap(window.toolbar)
+            XCTAssertEqual(pathToolbar.identifier, "Test.FileManagerPathToolbar")
+            XCTAssertFalse(pathToolbar.autosavesConfiguration)
+            XCTAssertTrue(pathToolbar.items.first?.view === field)
+            XCTAssertEqual(window.titleVisibility, .hidden)
+            if #available(macOS 26.0, *), effectiveMode == .iconAndLabel {
+                XCTAssertEqual(pathToolbar.displayMode, .iconAndLabel)
+            } else {
+                XCTAssertEqual(pathToolbar.displayMode, .iconOnly)
+            }
+            editor.restore()
+            XCTAssertTrue(window.toolbar === original)
+            XCTAssertEqual(original.displayMode, effectiveMode)
+            XCTAssertEqual(window.titleVisibility, visibility)
+        }
+    }
+
     private func makeWindow(titled: Bool = false) -> FileManagerWindow {
         let window = FileManagerWindow(contentRect: .init(x: 0, y: 0, width: 640, height: 480), styleMask: titled ? [.titled] : [.borderless], backing: .buffered, defer: false)
+        window.isRestorable = false
+        window.isReleasedWhenClosed = false
         window.title = "Copy"
         if titled {
-            let toolbar = NSToolbar(identifier: "title-lookup")
+            let toolbar = NSToolbar(identifier: "Test.title-lookup")
             toolbar.delegate = self
             window.toolbar = toolbar
         }

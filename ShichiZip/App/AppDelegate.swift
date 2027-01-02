@@ -57,17 +57,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, FileManagerDocumentOpenRouti
                      "ShichiZipDocumentController must be the shared document controller")
         recentArchiveDocumentController = documentController
         if !SZSettings.bool(.rememberRecentArchives) {
-            documentController.clearRecentDocuments(nil)
+            RecentArchiveHistory.clear()
         }
         NSWindow.allowsAutomaticWindowTabbing = false
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        ShichiZipQuickActionTransport.cleanupStalePayloads()
+        if !SZSharedUserDefaults.isTesting {
+            ShichiZipQuickActionTransport.cleanupStalePayloads()
+        }
         if #available(macOS 26.0, *) {
             lastWindowCloseTerminationDeferrer.startObservingClosingWindows()
         }
         MainMenu.setup()
+        #if DEBUG
+            // A hosted unit test has no interactive first window. UI tests opt in below.
+            if SZSharedUserDefaults.isTesting, FileManagerTemporaryDirectorySupport.testDirectory == nil,
+               getenv(Self.launchOpenUITestArchivePathsEnvironmentKey) == nil { return }
+        #endif
         var isDefaultLaunch = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
         SZLog.info("AppDelegate", "didFinishLaunching isDefaultLaunch=\(isDefaultLaunch)")
         #if DEBUG
@@ -185,6 +192,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, FileManagerDocumentOpenRouti
             let urls = String(cString: rawPaths)
                 .split(separator: "\n")
                 .map { URL(fileURLWithPath: String($0)) }
+                .filter { FileManager.default.fileExists(atPath: $0.path) }
             guard !urls.isEmpty else { return false }
 
             launchOpenCoordinator.suppressInitialFileManager()
@@ -341,15 +349,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, FileManagerDocumentOpenRouti
     }
 
     @IBAction func showAbout(_: Any?) {
-        let appName = AppBuildInfo.appDisplayName()
+        let metadata = AppBuildInfo.aboutMetadata()
         let details = AppBuildInfo.bundled7ZipLicense() ?? AppBuildInfo.missingLicenseMessage()
-        let summary = AppBuildInfo.aboutSummary()
         let parentWindow = NSApp.keyWindow ?? NSApp.mainWindow
+        let appIcon = NSApp.applicationIconImage.copy() as? NSImage
+        appIcon?.size = NSSize(width: 44, height: 44)
 
-        szShowDetailsDialog(title: SZL10n.string("app.menu.about", appName),
-                            summary: summary,
-                            details: details,
-                            detailsHeight: 320,
-                            for: parentWindow)
+        let controller = szMakeAboutDialogController(metadata: metadata,
+                                                     licenseText: details,
+                                                     detailsHeight: 280,
+                                                     customIcon: appIcon)
+        controller.szBeginSheetOrOrderFront(for: parentWindow)
     }
 }

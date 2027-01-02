@@ -10,6 +10,21 @@ import XCTest
 #endif
 
 final class SettingsFileAssociationTests: XCTestCase {
+    func testFileTypeSearchMatchesNamesExtensionsAndIdentifiersWithoutChangingOrder() {
+        let rpm = FileAssociation(displayName: "Linux RPM Archive", handlerRank: "Alternate",
+                                  fileExtensions: ["rpm", "srpm"], contentTypeIdentifiers: ["org.redhat.package"])
+        let seven = FileAssociation(displayName: "7Z Archive", handlerRank: "Default",
+                                    fileExtensions: ["7z"], contentTypeIdentifiers: ["org.7-zip.archive"])
+        let associations = [seven, rpm]
+        for query in ["rpm", " .RPM\n", "srpm", "linux", "REDHAT.PACKAGE"] {
+            XCTAssertEqual(FileAssociation.filter(associations, matching: query).map(\.id), [rpm.id], query)
+        }
+        for query in ["", " \t\n", ".", "archive"] {
+            XCTAssertEqual(FileAssociation.filter(associations, matching: query).map(\.id), [seven.id, rpm.id], query)
+        }
+        XCTAssertTrue(FileAssociation.filter(associations, matching: "unknown").isEmpty)
+    }
+
     func testIntegrationGroupsIncludeAlternateTypesAndMergeSharedUTIs() throws {
         let infoDictionary: [String: Any] = [
             "CFBundleDocumentTypes": [

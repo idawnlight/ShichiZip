@@ -2,15 +2,117 @@ import XCTest
 
 /// Updates existing ZIPs through the real Copy To / Move To workflow.
 final class ZipUpdateEncryptionUITests: ShichiZipUITestCase {
-    override var additionalLaunchArguments: [String] {
-        ["-FileManager.IsDualPane", "NO",
-         "-LanguageOverride", "en",
-         "-RevealAfterTransfer", "NO",
-         "-SZShowPasswordInPrompts", "NO"]
+    func testMoveCancellationAndZipUpdateChoices() throws {
+        let source = try makeTemporaryDirectory(named: "zip-sources")
+        let updated = ["added.txt": "Added through the encryption dialog.", "replace.txt": "Replaced through the same encryption choice."]
+        for (name, text) in updated { try createTextFile(at: source.appending(component: name), content: text) }
+        func makeFixture(_ name: String, encrypted: Bool = true) throws -> Fixture {
+            let password = encrypted ? "original-" + name : nil
+            let kept = "This entry must remain unchanged."
+            let (archive, directory) = try makeTestArchive(named: name,
+                                                           payloads: ["keep.txt": kept, "replace.txt": "Original contents."],
+                                                           password: password)
+            return Fixture(root: directory, archive: archive, source: source, oldPassword: password,
+                           keptPayload: kept, updatedPayloads: updated)
+        }
+        let cancel = try makeFixture("cancel-move")
+        let legacy = try makeFixture("legacy")
+        let plain = try makeFixture("choose-none")
+        let encrypted = try makeFixture("choose-aes")
+        let unencrypted = try makeFixture("plain-to-aes", encrypted: false)
+        try launch(preferences: ["FileManager.IsDualPane": false, "SZShowPasswordInPrompts": false])
+        navigateLeftPane(to: source.path)
+        try step("Move: cancel after entering a password, keeping the entire ZIP and both sources") {
+            try checkCancelledMove(cancel)
+        }
+        try step("Copy: use ZipCrypto and read the two updates with the new password") {
+            try checkZipCrypto(legacy)
+        }
+        try step("Copy: switch from visible password to None, commit and verify plain updates") {
+            try checkNone(plain)
+        }
+        try step("Copy: validate an empty password, choose AES-256 and read back through the app") {
+            try checkAES(encrypted)
+        }
+        try step("Copy: start with a plain ZIP, enable AES-256 and read back through a fresh prompt") {
+            navigateLeftPane(to: source.path)
+            try checkPlainToAES(unencrypted)
+        }
     }
 
-    func testAESUpdateValidatesPasswordAndEncryptsAddedAndReplacedFiles() throws {
-        let fixture = try makeFixture()
+    private func checkCancelledMove(_ fixture: Fixture) throws {
+        let originalData = try Data(contentsOf: fixture.archive)
+        beginUpdate(fixture, move: true)
+
+        selectEncryption("AES-256")
+        enterUpdatePassword("cancelled-password")
+        app.buttons.matching(identifier: "modal.button.0").firstMatch.click()
+        waitForOperationToFinish()
+
+        XCTAssertEqual(try Data(contentsOf: fixture.archive), originalData,
+                       "Cancelling the encryption choice must not change the archive")
+        for (name, contents) in fixture.updatedPayloads {
+            let sourceURL = fixture.source.appendingPathComponent(name)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: sourceURL.path),
+                          "Cancelling Move To must preserve \(name)")
+            XCTAssertEqual(try String(contentsOf: sourceURL, encoding: .utf8), contents)
+        }
+        XCTAssertFalse(app.buttons.matching(identifier: "modal.button.0").firstMatch.exists,
+                       "Cancelling must return to the file manager without an error dialog")
+    }
+
+    private func checkZipCrypto(_ fixture: Fixture) throws {
+        let originalData = try Data(contentsOf: fixture.archive)
+        beginUpdate(fixture)
+
+        selectEncryption("ZipCrypto")
+        let password = "new-zipcrypto-password"
+        enterUpdatePassword(password)
+        confirmUpdate()
+        waitForOperationToFinish()
+
+        let entries = try assertUntouchedEntryPreserved(fixture, originalData: originalData)
+        for (name, contents) in fixture.updatedPayloads {
+            let entry = try XCTUnwrap(entries[name])
+            XCTAssertTrue(entry.isEncrypted)
+            XCTAssertNotEqual(entry.method, 99, "\(name) must not silently become AES")
+            XCTAssertNil(entry.aesStrength)
+            XCTAssertEqual(try unzipFixtureEntry(name, from: fixture.archive, password: password), Data(contents.utf8))
+            XCTAssertEqual(try String(contentsOf: fixture.source.appendingPathComponent(name), encoding: .utf8), contents,
+                           "Copy To must retain the source files")
+        }
+    }
+
+    private func checkNone(_ fixture: Fixture) throws {
+        let originalData = try Data(contentsOf: fixture.archive)
+        beginUpdate(fixture)
+
+        enterUpdatePassword("must-not-be-used")
+        let reveal = app.checkBoxes["archiveUpdateEncryption.showPassword"]
+        reveal.click()
+        let plain = app.textFields["archiveUpdateEncryption.passwordPlain"]
+        XCTAssertTrue(plain.waitForExistence(timeout: 5))
+        XCTAssertEqual(plain.value as? String, "must-not-be-used")
+        selectEncryption("None")
+        let passwordField = app.secureTextFields.matching(identifier: "archiveUpdateEncryption.password").firstMatch
+        XCTAssertTrue(passwordField.exists)
+        XCTAssertFalse(passwordField.isEnabled)
+        XCTAssertFalse(reveal.isEnabled)
+        waitForRemoval(plain)
+        confirmUpdate()
+        waitForOperationToFinish()
+
+        let entries = try assertUntouchedEntryPreserved(fixture, originalData: originalData)
+        for (name, contents) in fixture.updatedPayloads {
+            let entry = try XCTUnwrap(entries[name])
+            XCTAssertFalse(entry.isEncrypted)
+            XCTAssertNotEqual(entry.method, 99)
+            XCTAssertNil(entry.aesStrength)
+            XCTAssertEqual(try unzipFixtureEntry(name, from: fixture.archive), Data(contents.utf8))
+        }
+    }
+
+    private func checkAES(_ fixture: Fixture) throws {
         let originalData = try Data(contentsOf: fixture.archive)
         beginUpdate(fixture)
 
@@ -44,55 +146,7 @@ final class ZipUpdateEncryptionUITests: ShichiZipUITestCase {
         try extractUpdatedEntriesThroughUI(fixture, password: password)
     }
 
-    func testZipCryptoUpdateUsesTheNewPasswordAndPreservesUntouchedEntries() throws {
-        let fixture = try makeFixture()
-        let originalData = try Data(contentsOf: fixture.archive)
-        beginUpdate(fixture)
-
-        selectEncryption("ZipCrypto")
-        let password = "new-zipcrypto-password"
-        enterUpdatePassword(password)
-        confirmUpdate()
-        waitForOperationToFinish()
-
-        let entries = try assertUntouchedEntryPreserved(fixture, originalData: originalData)
-        for (name, contents) in fixture.updatedPayloads {
-            let entry = try XCTUnwrap(entries[name])
-            XCTAssertTrue(entry.isEncrypted)
-            XCTAssertNotEqual(entry.method, 99, "\(name) must not silently become AES")
-            XCTAssertNil(entry.aesStrength)
-            XCTAssertEqual(try unzipEntry(name, from: fixture.archive, password: password), contents)
-            XCTAssertEqual(try String(contentsOf: fixture.source.appendingPathComponent(name), encoding: .utf8), contents,
-                           "Copy To must retain the source files")
-        }
-    }
-
-    func testChoosingNoneDisablesPasswordAndWritesOnlyUpdatedFilesUnencrypted() throws {
-        let fixture = try makeFixture()
-        let originalData = try Data(contentsOf: fixture.archive)
-        beginUpdate(fixture)
-
-        enterUpdatePassword("must-not-be-used")
-        selectEncryption("None")
-        let passwordField = app.secureTextFields.matching(identifier: "archiveUpdateEncryption.password").firstMatch
-        XCTAssertTrue(passwordField.exists)
-        XCTAssertFalse(passwordField.isEnabled)
-        XCTAssertFalse(app.checkBoxes.matching(identifier: "archiveUpdateEncryption.showPassword").firstMatch.isEnabled)
-        confirmUpdate()
-        waitForOperationToFinish()
-
-        let entries = try assertUntouchedEntryPreserved(fixture, originalData: originalData)
-        for (name, contents) in fixture.updatedPayloads {
-            let entry = try XCTUnwrap(entries[name])
-            XCTAssertFalse(entry.isEncrypted)
-            XCTAssertNotEqual(entry.method, 99)
-            XCTAssertNil(entry.aesStrength)
-            XCTAssertEqual(try unzipEntry(name, from: fixture.archive), contents)
-        }
-    }
-
-    func testPlainZipDefaultsToNoneAndCanEncryptAddedAndReplacedFiles() throws {
-        let fixture = try makeFixture(password: nil)
+    private func checkPlainToAES(_ fixture: Fixture) throws {
         let originalData = try Data(contentsOf: fixture.archive)
         beginUpdate(fixture, expectedEncryption: "None")
 
@@ -122,28 +176,6 @@ final class ZipUpdateEncryptionUITests: ShichiZipUITestCase {
         try extractUpdatedEntriesThroughUI(fixture, password: password)
     }
 
-    func testCancellingMoveLeavesTheArchiveAndSourcesUnchanged() throws {
-        let fixture = try makeFixture()
-        let originalData = try Data(contentsOf: fixture.archive)
-        beginUpdate(fixture, move: true)
-
-        selectEncryption("AES-256")
-        enterUpdatePassword("cancelled-password")
-        app.buttons.matching(identifier: "modal.button.0").firstMatch.click()
-        waitForOperationToFinish()
-
-        XCTAssertEqual(try Data(contentsOf: fixture.archive), originalData,
-                       "Cancelling the encryption choice must not change the archive")
-        for (name, contents) in fixture.updatedPayloads {
-            let sourceURL = fixture.source.appendingPathComponent(name)
-            XCTAssertTrue(FileManager.default.fileExists(atPath: sourceURL.path),
-                          "Cancelling Move To must preserve \(name)")
-            XCTAssertEqual(try String(contentsOf: sourceURL, encoding: .utf8), contents)
-        }
-        XCTAssertFalse(app.buttons.matching(identifier: "modal.button.0").firstMatch.exists,
-                       "Cancelling must return to the file manager without an error dialog")
-    }
-
     // MARK: - File manager operations
 
     private var encryptionPopup: XCUIElement {
@@ -162,9 +194,19 @@ final class ZipUpdateEncryptionUITests: ShichiZipUITestCase {
     }
 
     private func beginUpdate(_ fixture: Fixture, move: Bool = false, expectedEncryption: String = "ZipCrypto") {
-        navigateLeftPane(to: fixture.source.path)
+        XCTAssertEqual(leftPanePathField.value as? String, fixture.source.path)
+        checkCopySources(fixture)
         selectFiles(fixture.updatedPayloads.keys.sorted())
-        runDestinationDialog(menuItem: move ? "Move To..." : "Copy To...", destination: fixture.archive)
+        runDestinationDialog(menuItem: move ? "Move To…" : "Copy To…", destination: fixture.archive)
+
+        let sheet = fileManagerWindow.sheets.containing(.staticText, identifier: "detailsWell.value.0").firstMatch
+        let confirm = sheet.buttons["modal.button.1"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        XCTAssertEqual(confirm.title, move ? "Move" : "Add")
+        XCTAssertEqual(sheet.staticTexts["detailsWell.value.0"].value as? String, fixture.archive.lastPathComponent)
+        confirm.click()
+
+        waitForRemoval(sheet)
         XCTAssertTrue(encryptionPopup.waitForExistence(timeout: 10),
                       "Updating a ZIP should request this operation's encryption")
         XCTAssertEqual(encryptionPopup.value as? String, expectedEncryption,
@@ -197,6 +239,7 @@ final class ZipUpdateEncryptionUITests: ShichiZipUITestCase {
         destinationField.selectAll()
         destinationField.pasteText(destination.path)
         continueButton.click()
+        waitForRemoval(destinationField, timeout: 10)
     }
 
     private func selectEncryption(_ title: String) {
@@ -241,12 +284,8 @@ final class ZipUpdateEncryptionUITests: ShichiZipUITestCase {
     }
 
     private func waitForOperationToFinish() {
-        let promptGone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
-                                                   object: encryptionPopup)
-        let progressGone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
-                                                     object: app.buttons.matching(identifier: "operationProgress.cancel").firstMatch)
-        wait(for: [promptGone, progressGone], timeout: 15)
-        XCTAssertTrue(leftPaneTable.isHittable)
+        waitForRemoval(encryptionPopup, timeout: 15)
+        waitForTransferToFinish()
     }
 
     private func extractUpdatedEntriesThroughUI(_ fixture: Fixture, password: String) throws {
@@ -262,7 +301,7 @@ final class ZipUpdateEncryptionUITests: ShichiZipUITestCase {
         selectFiles(fixture.updatedPayloads.keys.sorted())
 
         let output = fixture.root.appendingPathComponent("extracted", isDirectory: true)
-        runDestinationDialog(menuItem: "Copy To...", destination: output)
+        runDestinationDialog(menuItem: "Copy To…", destination: output)
         let secure = app.secureTextFields.matching(identifier: "passwordPrompt.password").firstMatch
         let plain = app.textFields.matching(identifier: "passwordPrompt.passwordPlain").firstMatch
         let promptAppeared = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -274,13 +313,7 @@ final class ZipUpdateEncryptionUITests: ShichiZipUITestCase {
         field.selectAll()
         field.pasteText(password)
         continueButton.click()
-
-        for (name, contents) in fixture.updatedPayloads {
-            let extracted = output.appendingPathComponent(name)
-            XCTAssertTrue(waitForFile(at: extracted))
-            XCTAssertEqual(try String(contentsOf: extracted, encoding: .utf8), contents)
-        }
-        waitForOperationToFinish()
+        try checkFiles(fixture.updatedPayloads, in: output)
     }
 
     // MARK: - Fixtures and independent archive verification
@@ -294,109 +327,25 @@ final class ZipUpdateEncryptionUITests: ShichiZipUITestCase {
         let updatedPayloads: [String: String]
     }
 
-    private func makeFixture(password: String? = "original-password") throws -> Fixture {
-        let root = try makeTemporaryDirectory(named: "zip-update-encryption")
-        let originals = root.appendingPathComponent("originals", isDirectory: true)
-        let source = root.appendingPathComponent("source", isDirectory: true)
-        try FileManager.default.createDirectory(at: originals, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-
-        let keptPayload = "This entry must remain unchanged."
-        try createTextFile(at: originals.appendingPathComponent("keep.txt"), content: keptPayload)
-        try createTextFile(at: originals.appendingPathComponent("replace.txt"), content: "Original contents.")
-        let archive = try createTestArchive(named: "update", sourceFileNames: ["keep.txt", "replace.txt"],
-                                            in: originals, password: password)
-        let updatedPayloads = ["added.txt": "Added through the encryption dialog.",
-                               "replace.txt": "Replaced through the same encryption choice."]
-        for (name, contents) in updatedPayloads {
-            try createTextFile(at: source.appendingPathComponent(name), content: contents)
+    private func checkCopySources(_ fixture: Fixture) {
+        for (name, contents) in fixture.updatedPayloads {
+            XCTAssertEqual(try Data(contentsOf: fixture.source.appending(component: name)), Data(contents.utf8))
         }
-        return Fixture(root: root, archive: archive, source: source, oldPassword: password,
-                       keptPayload: keptPayload, updatedPayloads: updatedPayloads)
     }
 
-    private func assertUntouchedEntryPreserved(_ fixture: Fixture, originalData: Data) throws -> [String: ZipEntry] {
-        let entries = try zipEntries(in: Data(contentsOf: fixture.archive))
-        let originals = try zipEntries(in: originalData)
-        XCTAssertEqual(Set(entries.keys), Set(["keep.txt", "replace.txt", "added.txt"]))
-        XCTAssertEqual(entries["keep.txt"]?.packedData, originals["keep.txt"]?.packedData,
+    private func assertUntouchedEntryPreserved(_ fixture: Fixture, originalData: Data) throws -> [String: ZipFixtureRecord] {
+        checkCopySources(fixture)
+        let updated = try Data(contentsOf: fixture.archive)
+        let entries = try uniqueZipFixtureRecords(in: updated)
+        let originals = try uniqueZipFixtureRecords(in: originalData)
+        XCTAssertEqual(Set(entries.keys), ["keep.txt", "replace.txt", "added.txt"])
+        let previous = try XCTUnwrap(originals["keep.txt"])
+        let kept = try XCTUnwrap(entries["keep.txt"])
+        XCTAssertEqual(kept.isEncrypted, fixture.oldPassword != nil)
+        XCTAssertEqual(updated[kept.packedDataRange], originalData[previous.packedDataRange],
                        "The untouched entry must retain its original stored payload")
-        XCTAssertEqual(try unzipEntry("keep.txt", from: fixture.archive, password: fixture.oldPassword),
-                       fixture.keptPayload)
-        return entries
-    }
-
-    private func unzipEntry(_ name: String, from archive: URL, password: String? = nil) throws -> String {
-        // An explicit empty password prevents interactive prompts if a file
-        // expected to be plaintext is accidentally encrypted.
-        try runUITestCLITool("/usr/bin/unzip", arguments: ["-p", "-P", password ?? "", archive.path, name],
-                             captureStandardOutput: true)
-    }
-
-    private struct ZipEntry {
-        let isEncrypted: Bool
-        let method: Int
-        let aesStrength: Int?
-        let packedData: Data
-    }
-
-    /// Reads ordinary ZIP records from these small fixtures without a 7z binary.
-    private func zipEntries(in data: Data) throws -> [String: ZipEntry] {
-        func integer(at offset: Int, width: Int) throws -> Int {
-            guard offset >= 0, offset + width <= data.count else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-            return (0 ..< width).reduce(0) { $0 | Int(data[offset + $1]) << (8 * $1) }
-        }
-
-        let end = try XCTUnwrap(data.range(of: Data([0x50, 0x4B, 0x05, 0x06]), options: .backwards)?.lowerBound)
-        let count = try integer(at: end + 10, width: 2)
-        var centralOffset = try integer(at: end + 16, width: 4)
-        var entries: [String: ZipEntry] = [:]
-        for _ in 0 ..< count {
-            guard try integer(at: centralOffset, width: 4) == 0x0201_4B50 else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-            let flags = try integer(at: centralOffset + 8, width: 2)
-            let method = try integer(at: centralOffset + 10, width: 2)
-            let packedSize = try integer(at: centralOffset + 20, width: 4)
-            let nameLength = try integer(at: centralOffset + 28, width: 2)
-            let extraLength = try integer(at: centralOffset + 30, width: 2)
-            let commentLength = try integer(at: centralOffset + 32, width: 2)
-            let localOffset = try integer(at: centralOffset + 42, width: 4)
-            let nameStart = centralOffset + 46
-            let nameEnd = nameStart + nameLength
-            let extraEnd = nameEnd + extraLength
-            guard extraEnd + commentLength <= data.count,
-                  try integer(at: localOffset, width: 4) == 0x0403_4B50
-            else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-
-            let path = try XCTUnwrap(String(data: data[nameStart ..< nameEnd], encoding: .utf8))
-            var aesStrength: Int?
-            var extraOffset = nameEnd
-            while extraOffset < extraEnd {
-                guard extraOffset + 4 <= extraEnd else { throw CocoaError(.fileReadCorruptFile) }
-                let identifier = try integer(at: extraOffset, width: 2)
-                let size = try integer(at: extraOffset + 2, width: 2)
-                guard extraOffset + 4 + size <= extraEnd else { throw CocoaError(.fileReadCorruptFile) }
-                if identifier == 0x9901 {
-                    guard size >= 7 else { throw CocoaError(.fileReadCorruptFile) }
-                    aesStrength = try integer(at: extraOffset + 8, width: 1)
-                }
-                extraOffset += 4 + size
-            }
-
-            let localNameLength = try integer(at: localOffset + 26, width: 2)
-            let localExtraLength = try integer(at: localOffset + 28, width: 2)
-            let packedStart = localOffset + 30 + localNameLength + localExtraLength
-            let packedEnd = packedStart + packedSize
-            guard packedEnd <= data.count, entries[path] == nil else { throw CocoaError(.fileReadCorruptFile) }
-            entries[path] = ZipEntry(isEncrypted: flags & 1 != 0, method: method, aesStrength: aesStrength,
-                                     packedData: Data(data[packedStart ..< packedEnd]))
-            centralOffset = extraEnd + commentLength
-        }
+        XCTAssertEqual(try unzipFixtureEntry("keep.txt", from: fixture.archive, password: fixture.oldPassword),
+                       Data(fixture.keptPayload.utf8))
         return entries
     }
 }

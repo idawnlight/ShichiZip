@@ -30,16 +30,21 @@ enum FileManagerArchiveCommandSupport {
             return
         }
 
-        let selectedURLs = snapshot.selection.fileURLs
-        guard !selectedURLs.isEmpty else { return }
+        let items = activePane.selectedFileSystemItems()
+        guard !items.isEmpty else { return }
 
+        let selectedURLs = items.map(\.url.standardizedFileURL)
         let baseDirectory = snapshot.currentDirectoryURL
+        let selectionSummary = FileManagerItemPresentation.selectedSummaryText(FileManagerItemPresentation.summary(for: items))
+        let singleSourceIsDirectory = items.count == 1 ? items.first?.isDirectory : nil
 
         Task { @MainActor [weak activePane, weak parentWindow] in
             guard let activePane else { return }
 
             let compressDialog = CompressDialogController(sourceURLs: selectedURLs,
-                                                          baseDirectory: baseDirectory)
+                                                          baseDirectory: baseDirectory,
+                                                          selectionSummary: selectionSummary,
+                                                          singleSourceIsDirectory: singleSourceIsDirectory)
             guard let result = await compressDialog.runModal(for: parentWindow),
                   let parentWindow
             else {
@@ -68,15 +73,12 @@ enum FileManagerArchiveCommandSupport {
         guard snapshot.capabilities.canExtractSelectionOrArchive else { return }
 
         if snapshot.isVirtualLocation {
-            Task { @MainActor [weak activePane, weak parentWindow] in
-                guard let activePane else { return }
-                await copyArchiveItemsFromOpenArchive(from: activePane,
-                                                      snapshot: snapshot,
-                                                      inactivePaneSnapshot: inactivePaneSnapshot,
-                                                      parentWindow: parentWindow,
-                                                      refreshPaneDisplayingDirectory: refreshPaneDisplayingDirectory,
-                                                      showError: showError)
-            }
+            copyArchiveItems(from: activePane,
+                             action: .extract,
+                             inactivePaneSnapshot: inactivePaneSnapshot,
+                             parentWindow: parentWindow,
+                             refreshPaneDisplayingDirectory: refreshPaneDisplayingDirectory,
+                             showError: showError)
             return
         }
 
@@ -89,11 +91,11 @@ enum FileManagerArchiveCommandSupport {
                 return
             }
 
-            let sourceArchiveURL = snapshot.sourceArchiveURLForPostProcessing
-            let archiveCandidateURL = snapshot.selectedArchiveCandidateURL
+            let sourceArchiveURL = snapshot.selectedArchiveCandidateURL?.standardizedFileURL
 
             do {
-                try await extractArchiveCandidate(archiveCandidateURL,
+                defer { refreshPaneDisplayingDirectory(extractResult.destinationURL) }
+                try await extractArchiveCandidate(sourceArchiveURL,
                                                   result: extractResult,
                                                   parentWindow: parentWindow)
 
@@ -107,7 +109,6 @@ enum FileManagerArchiveCommandSupport {
                     postProcessResult = ArchiveExtractionPostProcessResult(movedSourceArchiveToTrash: false)
                     postProcessError = error
                 }
-                refreshPaneDisplayingDirectory(extractResult.destinationURL)
                 if extractResult.revealAfterExtractInFileManager {
                     NSWorkspace.shared.selectFile(extractResult.destinationURL.path,
                                                   inFileViewerRootedAtPath: extractResult.destinationURL.deletingLastPathComponent().path)
@@ -146,49 +147,34 @@ enum FileManagerArchiveCommandSupport {
         }
     }
 
-    private static func copyArchiveItemsFromOpenArchive(from activePane: FileManagerPaneController,
-                                                        snapshot: FileManagerPaneSnapshot,
-                                                        inactivePaneSnapshot: FileManagerPaneSnapshot?,
-                                                        parentWindow: NSWindow?,
-                                                        refreshPaneDisplayingDirectory: @escaping @MainActor (URL) -> Void,
-                                                        showError: @escaping @MainActor (Error) -> Void) async
+    static func copyArchiveItems(from activePane: FileManagerPaneController,
+                                 action: FileManagerArchiveOperationInput.Action,
+                                 inactivePaneSnapshot: FileManagerPaneSnapshot?,
+                                 parentWindow: NSWindow?,
+                                 refreshPaneDisplayingDirectory: @escaping @MainActor (URL) -> Void,
+                                 showError: @escaping @MainActor (Error) -> Void)
     {
+        guard let input = activePane.archiveOperationInput(for: action) else { return }
         let prompt = FileOperationDestinationPrompt(move: false,
-                                                    sourcePane: activePane,
-                                                    defaultPath: suggestedDestinationPath(sourceSnapshot: snapshot,
+                                                    baseDirectoryURL: input.baseDirectoryURL,
+                                                    defaultPath: suggestedDestinationPath(baseDirectoryURL: input.baseDirectoryURL,
                                                                                           inactivePaneSnapshot: inactivePaneSnapshot),
-                                                    infoText: snapshot.extractDialogInfoText,
-                                                    suggestedExtractFolderName: snapshot.suggestedExtractDestinationName)
-        { _ in
-            true
-        }
+                                                    sourceInfo: input.sourceInfo,
+                                                    suggestedExtractFolderName: input.suggestedExtractFolderName)
 
-        guard let unresolvedDestinationTarget = await prompt.run(for: parentWindow) else { return }
-
-        let destinationTarget: FileOperationDestinationTarget
-        do {
-            switch unresolvedDestinationTarget {
-            case .directory:
-                destinationTarget = unresolvedDestinationTarget
-            case .archive:
-                destinationTarget = try FileOperationDestinationResolver.prepare(unresolvedDestinationTarget)
+        Task { @MainActor [weak activePane, weak parentWindow] in
+            guard let parentWindow, let target = await prompt.run(for: parentWindow), let activePane else { return }
+            guard case let .directory(destinationURL) = target else {
+                szPresentMessage(title: SZL10n.string("fileop.notSupportedForFolder"), for: parentWindow)
+                return
             }
-        } catch {
-            showError(error)
-            return
-        }
-
-        switch destinationTarget {
-        case let .directory(destinationURL):
-            guard let parentWindow else { return }
 
             do {
-                let prepared = try activePane.prepareExtraction(to: destinationURL,
-                                                                overwriteMode: .ask)
+                let prepared = try activePane.prepareExtraction(of: input, to: destinationURL)
+                defer { refreshPaneDisplayingDirectory(destinationURL) }
                 let outputURLs = try await copyPreparedArchiveItems(prepared,
                                                                     parentWindow: parentWindow,
                                                                     collectOutputURLs: prompt.shouldRevealAfterTransfer)
-                refreshPaneDisplayingDirectory(destinationURL)
                 if prompt.shouldRevealAfterTransfer {
                     FileOperationTransferReveal.reveal(outputURLs: outputURLs,
                                                        in: destinationURL)
@@ -196,10 +182,6 @@ enum FileManagerArchiveCommandSupport {
             } catch {
                 showError(error)
             }
-        case .archive:
-            szPresentMessage(title: SZL10n.string("app.fileManager.operationNotAvailable"),
-                             message: "Copying items from an open archive directly into another archive is not implemented yet.",
-                             for: parentWindow)
         }
     }
 
@@ -342,8 +324,9 @@ enum FileManagerArchiveCommandSupport {
         try await ArchiveOperationRunner.run(operationTitle: SZL10n.string("progress.testing"),
                                              parentWindow: parentWindow)
         { session in
-            // Captured by value, so the lease is held for the whole test and released when done.
-            try leasedArchive.archive.test(with: session)
+            try withExtendedLifetime(leasedArchive.lease) {
+                try leasedArchive.archive.test(with: session)
+            }
         }
     }
 
@@ -415,8 +398,8 @@ enum FileManagerArchiveCommandSupport {
         return targetSnapshot.currentDirectoryURL.standardizedFileURL
     }
 
-    private static func suggestedDestinationPath(sourceSnapshot: FileManagerPaneSnapshot,
-                                                 inactivePaneSnapshot: FileManagerPaneSnapshot?) -> String
+    static func suggestedDestinationPath(baseDirectoryURL: URL,
+                                         inactivePaneSnapshot: FileManagerPaneSnapshot?) -> String
     {
         if let inactivePaneSnapshot {
             if let archivePath = inactivePaneSnapshot.currentArchiveDestinationDisplayPath {
@@ -428,20 +411,19 @@ enum FileManagerArchiveCommandSupport {
             }
         }
 
-        return szNormalizedDestinationDisplayPath(sourceSnapshot.currentDirectoryURL.standardizedFileURL.path)
+        return szNormalizedDestinationDisplayPath(baseDirectoryURL.standardizedFileURL.path)
     }
 
     private static func promptForArchiveDestination(from snapshot: FileManagerPaneSnapshot,
                                                     parentWindow: NSWindow?) async -> ExtractDialogResult?
     {
+        guard let archiveURL = snapshot.selectedArchiveCandidateURL else { return nil }
         let dialog = ExtractDialogController(suggestedDestinationURL: snapshot.currentDirectoryURL,
                                              baseDirectory: snapshot.currentDirectoryURL,
-                                             message: snapshot.extractDialogInfoText,
-                                             defaultPathMode: snapshot.isVirtualLocation ? .currentPaths : .fullPaths,
-                                             showsCurrentPathsOption: snapshot.isVirtualLocation,
-                                             suggestedSplitDestinationName: snapshot.suggestedExtractDestinationName,
-                                             sourceArchiveAvailableForMoveToTrash: snapshot.sourceArchiveURLForPostProcessing != nil,
-                                             sourceArchiveAvailableForQuarantineInheritance: snapshot.quarantineSourceArchiveURLForExtraction != nil)
+                                             sourceArchiveURL: archiveURL,
+                                             suggestedSplitDestinationName: archiveURL.deletingPathExtension().lastPathComponent,
+                                             sourceArchiveAvailableForMoveToTrash: true,
+                                             sourceArchiveAvailableForQuarantineInheritance: true)
         return await dialog.runModal(for: parentWindow)
     }
 }
@@ -498,7 +480,7 @@ enum FileManagerClipboard {
 @MainActor
 enum FileManagerClipboardSupport {
     static func canCopySelection(from snapshot: FileManagerPaneSnapshot) -> Bool {
-        !snapshot.isVirtualLocation && !snapshot.selection.fileURLs.isEmpty
+        !snapshot.isVirtualLocation && snapshot.capabilities.canCopySelection
     }
 
     static func canPasteFiles(_ sourceURLs: [URL], into snapshot: FileManagerPaneSnapshot) -> Bool {
@@ -506,9 +488,11 @@ enum FileManagerClipboardSupport {
         return snapshot.acceptsFilePaste
     }
 
-    static func copySelection(from snapshot: FileManagerPaneSnapshot) {
-        guard canCopySelection(from: snapshot) else { return }
-        FileManagerClipboard.writeFileURLs(snapshot.selection.fileURLs)
+    static func copySelection(from pane: FileManagerPaneController) {
+        guard !pane.isVirtualLocation else { return }
+        let urls = pane.selectedFileURLs()
+        guard !urls.isEmpty else { return }
+        FileManagerClipboard.writeFileURLs(urls)
     }
 
     static func pasteFiles(_ sourceURLs: [URL],
@@ -542,12 +526,10 @@ enum FileManagerClipboardSupport {
 
         Task { @MainActor [weak pane, weak parentWindow] in
             guard let pane, let parentWindow else { return }
-            defer {
-                refreshAfterFilesystemTransfer(pane, destinationURL, .copy)
-            }
             do {
-                try await ArchiveOperationRunner.run(operationTitle: SZL10n.string("app.progress.pasting"),
-                                                     parentWindow: parentWindow)
+                defer { refreshAfterFilesystemTransfer(pane, destinationURL, .copy) }
+                _ = try await ArchiveOperationRunner.run(operationTitle: SZL10n.string("app.progress.pasting"),
+                                                         parentWindow: parentWindow)
                 { session in
                     try FileOperationFileSystemTransfer.perform(sourceURLs,
                                                                 to: destinationURL,
@@ -555,7 +537,7 @@ enum FileManagerClipboardSupport {
                                                                 session: session)
                 }
             } catch {
-                showError(error)
+                if !szIsUserCancellation(error) { showError(error) }
             }
         }
     }
@@ -642,13 +624,13 @@ enum FileManagerHashAlgorithm: Int, CaseIterable {
         self == .all ? [] : [bridgeName]
     }
 
-    func details(hashValues: [String: String]) -> String {
-        displayedAlgorithms
-            .map { currentAlgorithm in
-                let value = hashValues[currentAlgorithm.bridgeName] ?? "unavailable"
-                return "\(currentAlgorithm.title): \(value)"
-            }
-            .joined(separator: "\n")
+    func detailRows(hashValues: [String: String]) -> [SZDetailRow] {
+        displayedAlgorithms.map { currentAlgorithm in
+            let value = hashValues[currentAlgorithm.bridgeName] ?? SZL10n.string("error.unavailableData")
+            return SZDetailRow(label: currentAlgorithm.title,
+                               value: value,
+                               monospaced: true)
+        }
     }
 }
 

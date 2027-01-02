@@ -57,7 +57,7 @@ final class FoldersHistoryWindowController: NSObject, NSTableViewDataSource, NST
         tableView.reloadData()
         tableView.selectRowIndexes(entries.isEmpty ? [] : IndexSet(integer: 0), byExtendingSelection: false)
 
-        let controller = SZModalDialogController(style: .informational,
+        let controller = SZModalDialogController(style: .form,
                                                  title: SZL10n.string("properties.foldersHistory"),
                                                  message: nil,
                                                  actions: [
@@ -118,10 +118,6 @@ final class FoldersHistoryWindowController: NSObject, NSTableViewDataSource, NST
     @objc private func openSelection(_: Any?) {
         guard !entries.isEmpty else { return }
         dialogController?.finish(withButtonIndex: ButtonIndex.open)
-    }
-
-    @objc private func cancel(_: Any?) {
-        dialogController?.finish(withButtonIndex: ButtonIndex.cancel)
     }
 
     @objc private func deleteSelection(_: Any?) {
@@ -196,10 +192,12 @@ final class FoldersHistoryWindowController: NSObject, NSTableViewDataSource, NST
         tableView.onDelete = { [weak self] in self?.deleteSelection(nil) }
         tableView.onConfirm = { [weak self] in self?.openSelection(nil) }
         tableView.setAccessibilityIdentifier("foldersHistory.tableView")
+        tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("path"))
         column.title = SZL10n.string("column.folders")
-        column.width = 560
+        column.resizingMask = .autoresizingMask
+        column.width = 500
         tableView.addTableColumn(column)
 
         scrollView.documentView = tableView

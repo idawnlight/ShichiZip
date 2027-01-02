@@ -7,27 +7,17 @@ enum FileManagerArchiveListing {
         try archive.entries(with: session).map { ArchiveItem(from: $0) }
     }
 
+    @concurrent
     static func itemsAsync(from archive: SZArchive,
                            session: SZOperationSession,
                            reopenBeforeListing: Bool) async throws -> [ArchiveItem]
     {
         try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                if Task.isCancelled {
-                    session.requestCancel()
-                }
-
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let result: Result<[ArchiveItem], Error> = Result {
-                        if reopenBeforeListing {
-                            try archive.reopenAfterExternalMutation(with: session)
-                        }
-                        return try items(from: archive,
-                                         session: session)
-                    }
-                    continuation.resume(with: result)
-                }
+            try Task.checkCancellation()
+            if reopenBeforeListing {
+                try archive.reopenAfterExternalMutation(with: session)
             }
+            return try items(from: archive, session: session)
         } onCancel: {
             session.requestCancel()
         }
@@ -57,12 +47,16 @@ struct FileManagerArchiveLevel {
     let archivePath: String
     let displayPathPrefix: String
     let archive: SZArchive
+    let entrySnapshotIdentifier: UUID?
+    let formatName: String?
+    let canWrite: Bool
+    let isSolidArchive: Bool
     let operationGate: FileManagerArchiveOperationGate
     let allEntries: [ArchiveItem]
     let hierarchy: ArchiveHierarchy
     let statistics: FileManagerArchiveStatistics
     let entryProperties: [FileManagerArchiveEntryProperty]
-    let currentSubdir: String
+    private(set) var currentSubdir: String
     let temporaryDirectory: URL?
     let nestedIdentity: FileManagerNestedArchiveIdentity?
     let nestedWriteBackInfo: FileManagerNestedArchiveWriteBackInfo?
@@ -83,9 +77,13 @@ struct FileManagerArchiveLevel {
         self.archivePath = archivePath
         self.displayPathPrefix = displayPathPrefix
         self.archive = archive
+        entrySnapshotIdentifier = allEntries.first?.reference?.snapshotIdentifier ?? archive.entrySnapshotIdentifier
+        formatName = archive.formatName
+        canWrite = archive.canWrite
+        isSolidArchive = archive.isSolidArchive
         self.operationGate = operationGate
         self.allEntries = allEntries
-        hierarchy = Self.makeHierarchy(entries: allEntries)
+        hierarchy = ArchiveHierarchy(entries: allEntries)
         statistics = FileManagerArchiveStatistics(entries: allEntries)
         self.entryProperties = entryProperties
         self.currentSubdir = currentSubdir
@@ -94,33 +92,8 @@ struct FileManagerArchiveLevel {
         self.nestedWriteBackInfo = nestedWriteBackInfo
     }
 
-    private init(filesystemDirectory: URL,
-                 archivePath: String,
-                 displayPathPrefix: String,
-                 archive: SZArchive,
-                 operationGate: FileManagerArchiveOperationGate,
-                 allEntries: [ArchiveItem],
-                 hierarchy: ArchiveHierarchy,
-                 statistics: FileManagerArchiveStatistics,
-                 entryProperties: [FileManagerArchiveEntryProperty],
-                 currentSubdir: String,
-                 temporaryDirectory: URL?,
-                 nestedIdentity: FileManagerNestedArchiveIdentity?,
-                 nestedWriteBackInfo: FileManagerNestedArchiveWriteBackInfo?)
-    {
-        self.filesystemDirectory = filesystemDirectory
-        self.archivePath = archivePath
-        self.displayPathPrefix = displayPathPrefix
-        self.archive = archive
-        self.operationGate = operationGate
-        self.allEntries = allEntries
-        self.hierarchy = hierarchy
-        self.statistics = statistics
-        self.entryProperties = entryProperties
-        self.currentSubdir = currentSubdir
-        self.temporaryDirectory = temporaryDirectory
-        self.nestedIdentity = nestedIdentity
-        self.nestedWriteBackInfo = nestedWriteBackInfo
+    var sourceTreeLocationDisplayPath: String {
+        currentSubdir.isEmpty ? displayPathPrefix : displayPathPrefix + "/" + currentSubdir
     }
 
     var topLevelArchiveURL: URL? {
@@ -130,7 +103,7 @@ struct FileManagerArchiveLevel {
             return nil
         }
 
-        return URL(fileURLWithPath: archivePath).standardizedFileURL
+        return URL(filePath: archivePath, directoryHint: .notDirectory).standardizedFileURL
     }
 
     var coordinatedLocation: FileManagerCoordinatedArchiveLocation? {
@@ -156,31 +129,13 @@ struct FileManagerArchiveLevel {
     }
 
     func replacingCurrentSubdir(_ subdir: String) -> FileManagerArchiveLevel {
-        FileManagerArchiveLevel(filesystemDirectory: filesystemDirectory,
-                                archivePath: archivePath,
-                                displayPathPrefix: displayPathPrefix,
-                                archive: archive,
-                                operationGate: operationGate,
-                                allEntries: allEntries,
-                                hierarchy: hierarchy,
-                                statistics: statistics,
-                                entryProperties: entryProperties,
-                                currentSubdir: subdir,
-                                temporaryDirectory: temporaryDirectory,
-                                nestedIdentity: nestedIdentity,
-                                nestedWriteBackInfo: nestedWriteBackInfo)
-    }
-
-    private static func makeHierarchy(entries: [ArchiveItem]) -> ArchiveHierarchy {
-        ArchiveHierarchy(records: entries.enumerated().map { itemIndex, entry in
-            ArchiveHierarchyRecord(itemIndex: itemIndex,
-                                   pathParts: entry.pathParts,
-                                   isDirectory: entry.isDirectory)
-        })
+        var level = self
+        level.currentSubdir = subdir
+        return level
     }
 
     func supportsInPlaceMutation(hasConflictingNestedArchiveInstance: (FileManagerNestedArchiveIdentity) -> Bool) -> Bool {
-        guard !operationGate.hasActiveLeases, temporaryDirectory == nil || nestedWriteBackInfo != nil, archive.canWrite else {
+        guard operationGate.canStartOperation, temporaryDirectory == nil || nestedWriteBackInfo != nil, canWrite else {
             return false
         }
 
@@ -280,7 +235,7 @@ struct FileManagerArchiveStack {
 
     func archiveURL(for archive: SZArchive) -> URL? {
         for level in levels.reversed() where level.archive === archive {
-            return URL(fileURLWithPath: level.archivePath).standardizedFileURL
+            return URL(filePath: level.archivePath, directoryHint: .notDirectory).standardizedFileURL
         }
 
         return nil
@@ -289,11 +244,11 @@ struct FileManagerArchiveStack {
     func containsArchive(at archiveURL: URL) -> Bool {
         let standardizedURL = archiveURL.standardizedFileURL
         return levels.contains {
-            URL(fileURLWithPath: $0.archivePath).standardizedFileURL == standardizedURL
+            URL(filePath: $0.archivePath, directoryHint: .notDirectory).standardizedFileURL == standardizedURL
         }
     }
 
-    func coordinationSnapshots(isDirty: (FileManagerArchiveLevel) -> Bool) -> [FileManagerNestedArchiveOpenSnapshot] {
+    func coordinationSnapshots(isDirty: @escaping (FileManagerArchiveLevel) -> Bool) -> [FileManagerNestedArchiveOpenSnapshot] {
         levels.map { level in
             FileManagerNestedArchiveOpenSnapshot(archiveIdentifier: ObjectIdentifier(level.archive),
                                                  identity: level.nestedIdentity,
@@ -386,7 +341,7 @@ final class FileManagerArchiveSession {
               URL(fileURLWithPath: level.archivePath).standardizedFileURL == archiveURL.standardizedFileURL,
               let target = level.mutationTarget(subdir: subdir,
                                                 hasConflictingNestedArchiveInstance: hasConflictingNestedArchiveInstance),
-              let lease = level.operationGate.acquireLease()
+              let lease = level.operationGate.acquireLease(requiringIdle: true)
         else {
             return nil
         }
@@ -451,7 +406,7 @@ final class FileManagerArchiveSession {
 
                     let firstEntry = level.allEntries[childDirectory.firstItemIndex]
                     let childPath = childDirectory.pathParts.joined(separator: "/")
-                    let reference = level.archive.entrySnapshotIdentifier.map {
+                    let reference = level.entrySnapshotIdentifier.map {
                         SZArchiveItemReference(
                             logicalDirectoryPath: childPath,
                             snapshotIdentifier: $0,
@@ -546,22 +501,13 @@ final class FileManagerArchiveSession {
                                                      displayPathPrefix: displayPathPrefix,
                                                      quarantineSourceArchivePath: quarantineSourceArchivePath,
                                                      mutationTarget: mutationTarget,
-                                                     backingArchiveURL: URL(fileURLWithPath: level.archivePath),
+                                                     backingArchiveURL: URL(filePath: level.archivePath, directoryHint: .notDirectory),
                                                      topLevelArchiveURL: level.topLevelArchiveURL,
                                                      parentNestedIdentity: level.nestedIdentity,
                                                      archiveOperationLease: lease)
     }
 
-    func currentExtractionContext(quarantineSourceArchivePath: String?) -> FileManagerArchiveExtractionContext? {
-        guard let level = stack.last else { return nil }
-
-        return FileManagerArchiveExtractionContext(archive: level.archive,
-                                                   allEntries: level.allEntries,
-                                                   currentSubdir: level.currentSubdir,
-                                                   quarantineSourceArchivePath: quarantineSourceArchivePath)
-    }
-
-    func coordinationSnapshots(isDirty: (FileManagerArchiveLevel) -> Bool) -> [FileManagerNestedArchiveOpenSnapshot] {
+    func coordinationSnapshots(isDirty: @escaping (FileManagerArchiveLevel) -> Bool) -> [FileManagerNestedArchiveOpenSnapshot] {
         stack.coordinationSnapshots(isDirty: isDirty)
     }
 

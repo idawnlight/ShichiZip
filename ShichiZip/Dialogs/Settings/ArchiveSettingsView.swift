@@ -78,7 +78,7 @@ struct ArchiveSettingsView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Toggle(
-                    SZL10n.string("app.settings.launchOpen.revealAfterExtract"),
+                    SZL10n.string("app.fileManager.revealAfterExtract"),
                     isOn: store.boolBinding(.launchOpenRevealAfterExtract),
                 )
 
@@ -102,7 +102,7 @@ struct ArchiveSettingsView: View {
 
                 SettingsLabeledRow(SZL10n.string("app.settings.launchOpen.modifierToInvert")) {
                     Picker("", selection: launchOpenModifierBinding) {
-                        Text(SZL10n.string("app.settings.launchOpen.modifier.none"))
+                        Text(SZL10n.string("app.archive.updateEncryption.none"))
                             .tag(LaunchOpenBrowseModifier.none)
                         Text("⌥ Option")
                             .tag(LaunchOpenBrowseModifier.option)

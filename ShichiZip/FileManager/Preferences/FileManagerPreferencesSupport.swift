@@ -1,6 +1,6 @@
 import AppKit
 
-private var sharedDefaults: UserDefaults {
+private var sharedDefaults: PreferencesStore {
     SZSharedUserDefaults.defaults
 }
 
@@ -27,17 +27,17 @@ enum FileManagerWindowPreferences {
         remembersWindowFrame()
     }
 
-    static func remembersWindowFrame(defaults: UserDefaults = sharedDefaults) -> Bool {
+    static func remembersWindowFrame(defaults: PreferencesStore = sharedDefaults) -> Bool {
         defaults.bool(forKey: rememberWindowFrameKey)
     }
 
     static func setRemembersWindowFrame(_ value: Bool,
-                                        defaults: UserDefaults = sharedDefaults)
+                                        defaults: PreferencesStore = sharedDefaults)
     {
         defaults.set(value, forKey: rememberWindowFrameKey)
     }
 
-    static func savedWindowFrame(defaults: UserDefaults = sharedDefaults) -> NSRect? {
+    static func savedWindowFrame(defaults: PreferencesStore = sharedDefaults) -> NSRect? {
         guard let storedFrame = defaults.string(forKey: savedWindowFrameKey) else { return nil }
         let frame = NSRectFromString(storedFrame)
         guard isValidWindowFrame(frame) else { return nil }
@@ -45,20 +45,20 @@ enum FileManagerWindowPreferences {
     }
 
     static func setSavedWindowFrame(_ frame: NSRect,
-                                    defaults: UserDefaults = sharedDefaults)
+                                    defaults: PreferencesStore = sharedDefaults)
     {
         guard isValidWindowFrame(frame) else { return }
         defaults.set(NSStringFromRect(frame), forKey: savedWindowFrameKey)
     }
 
-    static func resetSavedWindowFrame(defaults: UserDefaults = sharedDefaults) {
+    static func resetSavedWindowFrame(defaults: PreferencesStore = sharedDefaults) {
         defaults.removeObject(forKey: savedWindowFrameKey)
     }
 
     @discardableResult
     @MainActor
     static func applySavedWindowFrameIfNeeded(to window: NSWindow,
-                                              defaults: UserDefaults = sharedDefaults) -> Bool
+                                              defaults: PreferencesStore = sharedDefaults) -> Bool
     {
         guard remembersWindowFrame(defaults: defaults),
               let savedFrame = savedWindowFrame(defaults: defaults)
@@ -144,6 +144,10 @@ enum FileManagerToolbarPreferences {
     private static let showTextKey = "FileManager.ToolbarShowButtonText"
     private static let styleKey = "FileManager.ToolbarStyle"
 
+    static func identifier(_ name: String) -> NSToolbar.Identifier {
+        NSToolbar.Identifier(SZSharedUserDefaults.isTesting ? "Test.\(name)" : name)
+    }
+
     static var showsArchiveToolbar: Bool {
         sharedDefaults.bool(forKey: archiveToolbarKey, default: true)
     }
@@ -216,20 +220,20 @@ extension FileManagerViewPreferences {
 
     static func timeMenuPreviewTitle(for level: TimestampDisplayLevel,
                                      referenceDate: Date = Date(),
-                                     defaults: UserDefaults = sharedDefaults) -> String
+                                     defaults: PreferencesStore = sharedDefaults) -> String
     {
         FileManagerTimestampPreferences.timeMenuPreviewTitle(for: level,
                                                              referenceDate: referenceDate,
                                                              defaults: defaults)
     }
 
-    static func makeListDateFormatter(defaults: UserDefaults = sharedDefaults) -> DateFormatter {
+    static func makeListDateFormatter(defaults: PreferencesStore = sharedDefaults) -> DateFormatter {
         FileManagerTimestampPreferences.makeListDateFormatter(defaults: defaults)
     }
 
     static func makeDateFormatter(dateStyle: DateFormatter.Style,
                                   timeStyle: DateFormatter.Style,
-                                  defaults: UserDefaults = sharedDefaults) -> DateFormatter
+                                  defaults: PreferencesStore = sharedDefaults) -> DateFormatter
     {
         FileManagerTimestampPreferences.makeDateFormatter(dateStyle: dateStyle,
                                                           timeStyle: timeStyle,

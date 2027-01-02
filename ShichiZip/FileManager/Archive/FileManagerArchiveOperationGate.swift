@@ -19,11 +19,16 @@ final class FileManagerArchiveOperationGate: @unchecked Sendable {
     private var isClosing = false
     private var drainWaiters: [CheckedContinuation<Void, Never>] = []
 
-    func acquireLease() -> Lease? {
+    var canStartOperation: Bool {
+        condition.withLock { !isClosing && activeLeaseCount == 0 }
+    }
+
+    /// Pane commands must start idle. A reload or a group of drag promises can still share leases.
+    func acquireLease(requiringIdle: Bool = false) -> Lease? {
         condition.lock()
         defer { condition.unlock() }
 
-        guard !isClosing else {
+        guard !isClosing, !requiringIdle || activeLeaseCount == 0 else {
             return nil
         }
 

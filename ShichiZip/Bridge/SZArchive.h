@@ -13,12 +13,19 @@ NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT NSErrorDomain const SZArchiveErrorDomain;
 FOUNDATION_EXPORT NSString* const SZArchiveMutationCommittedErrorKey;
 FOUNDATION_EXPORT NSString* const SZArchiveMutationReopenFailedErrorKey;
+/// Retained SZArchiveUpdateIssue objects, the full uint64_t count, and a BOOL truncation flag.
+FOUNDATION_EXPORT NSString* const SZArchiveErrorIssuesKey;
+FOUNDATION_EXPORT NSString* const SZArchiveErrorTotalIssueCountKey;
+FOUNDATION_EXPORT NSString* const SZArchiveErrorIssuesTruncatedKey;
 
 typedef NS_ENUM(NSInteger, SZArchiveUpdateIssueStage) {
     SZArchiveUpdateIssueStageScan = 0,
     SZArchiveUpdateIssueStageOpen,
     SZArchiveUpdateIssueStageRead,
     SZArchiveUpdateIssueStageUpdate,
+    SZArchiveUpdateIssueStageExtract,
+    SZArchiveUpdateIssueStageTest,
+    SZArchiveUpdateIssueStageDelete,
 };
 
 typedef NS_ENUM(NSInteger, SZArchiveUpdateCompletion) {
@@ -26,6 +33,7 @@ typedef NS_ENUM(NSInteger, SZArchiveUpdateCompletion) {
     SZArchiveUpdateCompletionCompletedWithWarnings,
 };
 
+NS_SWIFT_SENDABLE
 @interface SZArchiveUpdateIssue : NSObject
 
 - (instancetype)initWithStage:(SZArchiveUpdateIssueStage)stage
@@ -41,6 +49,7 @@ typedef NS_ENUM(NSInteger, SZArchiveUpdateCompletion) {
 
 @end
 
+NS_SWIFT_SENDABLE
 @interface SZArchiveUpdateOutcome : NSObject
 
 - (instancetype)initWithCompletion:(SZArchiveUpdateCompletion)completion

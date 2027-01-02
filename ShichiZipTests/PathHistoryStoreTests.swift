@@ -7,10 +7,8 @@ import XCTest
 #endif
 
 final class PathHistoryStoreTests: XCTestCase {
-    func testRecordingPromotesDeduplicatesTruncatesAndHonorsCustomMatching() throws {
-        let suiteName = "PathHistoryStoreTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+    func testRecordingPromotesDeduplicatesTruncatesAndHonorsCustomMatching() {
+        let defaults = PreferencesStore()
         let store = PathHistoryStore(defaults: defaults, entriesKey: "history")
         defaults.set((0 ..< 21).map { "/\($0)" } + ["/10"], forKey: "history")
         store.record("/10")

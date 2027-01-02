@@ -47,7 +47,7 @@ enum FileManagerViewPreferences {
     }
 
     static func listViewInfo(forFolderTypeID folderTypeID: String,
-                             defaults: UserDefaults = SZSharedUserDefaults.defaults) -> ListViewInfo?
+                             defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> ListViewInfo?
     {
         guard let data = defaults.data(forKey: listViewInfoDefaultsKey(forFolderTypeID: folderTypeID)),
               let storedInfo = try? PropertyListDecoder().decode(StoredListViewInfo.self, from: data),
@@ -62,17 +62,17 @@ enum FileManagerViewPreferences {
 
     static func setListViewInfo(_ info: ListViewInfo,
                                 forFolderTypeID folderTypeID: String,
-                                defaults: UserDefaults = SZSharedUserDefaults.defaults)
+                                defaults: PreferencesStore = SZSharedUserDefaults.defaults)
     {
         let storedInfo = StoredListViewInfo(info: info, version: listViewInfoVersion)
         guard let data = try? PropertyListEncoder().encode(storedInfo) else { return }
         defaults.set(data, forKey: listViewInfoDefaultsKey(forFolderTypeID: folderTypeID))
     }
 
-    static func removeAllListViewInfos(defaults: UserDefaults = SZSharedUserDefaults.defaults,
+    static func removeAllListViewInfos(defaults: PreferencesStore = SZSharedUserDefaults.defaults,
                                        postsChangeNotification: Bool = true)
     {
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(listViewInfoKeyPrefix) {
+        for key in defaults.keys(withPrefix: listViewInfoKeyPrefix) {
             defaults.removeObject(forKey: key)
         }
 
@@ -196,7 +196,7 @@ enum FileManagerViewPreferences {
 
     static func storedListViewColumnWidth(for column: FileManagerColumn,
                                           folderTypeID: String,
-                                          defaults: UserDefaults = SZSharedUserDefaults.defaults) -> CGFloat
+                                          defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> CGFloat
     {
         let storedWidth = listViewInfo(forFolderTypeID: folderTypeID,
                                        defaults: defaults)?
@@ -211,7 +211,7 @@ enum FileManagerViewPreferences {
 
     static func storedListViewColumnOrderIDs(folderTypeID: String,
                                              availableColumns: [FileManagerColumn],
-                                             defaults: UserDefaults = SZSharedUserDefaults.defaults) -> [FileManagerColumnID]
+                                             defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> [FileManagerColumnID]
     {
         let availableIDs = Set(availableColumns.map(\.id))
         var orderedIDs: [FileManagerColumnID] = []
@@ -236,7 +236,7 @@ enum FileManagerViewPreferences {
                                            currentColumnIDs: [FileManagerColumnID],
                                            folderTypeID: String,
                                            availableColumns: [FileManagerColumn],
-                                           defaults: UserDefaults = SZSharedUserDefaults.defaults) -> (from: Int, to: Int)?
+                                           defaults: PreferencesStore = SZSharedUserDefaults.defaults) -> (from: Int, to: Int)?
     {
         let orderedIDs = storedListViewColumnOrderIDs(folderTypeID: folderTypeID,
                                                       availableColumns: availableColumns,

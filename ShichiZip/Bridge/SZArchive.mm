@@ -26,9 +26,26 @@
 #include "CPP/7zip/UI/Common/Property.h"
 #include "CPP/Common/MyString.h"
 #include "CPP/Common/Wildcard.h"
-#include "CPP/Windows/ErrorMsg.h"
 
 extern bool g_CaseSensitive;
+
+NSString* const SZArchiveErrorIssuesKey = @"SZArchiveErrorIssues";
+NSString* const SZArchiveErrorTotalIssueCountKey = @"SZArchiveErrorTotalIssueCount";
+NSString* const SZArchiveErrorIssuesTruncatedKey = @"SZArchiveErrorIssuesTruncated";
+
+NSError* SZEnrichErrorWithDiagnostics(NSError* error,
+    const SZUpdateDiagnostics* diagnostics, NSString* archivePath) {
+    NSMutableDictionary* userInfo = [error.userInfo mutableCopy];
+    if (archivePath.length > 0 && !userInfo[NSFilePathErrorKey]) {
+        userInfo[NSFilePathErrorKey] = archivePath;
+    }
+    if (diagnostics && diagnostics->HasIssues()) {
+        userInfo[SZArchiveErrorIssuesKey] = diagnostics->MakeIssues();
+        userInfo[SZArchiveErrorTotalIssueCountKey] = @(diagnostics->TotalIssueCount());
+        userInfo[SZArchiveErrorIssuesTruncatedKey] = @(diagnostics->IsTruncated());
+    }
+    return [NSError errorWithDomain:error.domain code:error.code userInfo:userInfo];
+}
 
 static NSData* SZQuarantineDataForArchivePath(NSString* archivePath) {
     if (!archivePath || archivePath.length == 0) {
@@ -76,7 +93,10 @@ static NSData* SZQuarantineDataForArchivePath(NSString* archivePath) {
 }
 
 static BOOL SZOpenErrorFlagsIndicateWrongPassword(UInt32 errorFlags) {
-    return (errorFlags & kpv_ErrorFlags_EncryptedHeadersError) != 0;
+    constexpr UInt32 conflictingFlags = kpv_ErrorFlags_IsNotArc | kpv_ErrorFlags_HeadersError
+        | kpv_ErrorFlags_UnavailableStart | kpv_ErrorFlags_UnconfirmedStart | kpv_ErrorFlags_UnexpectedEnd
+        | kpv_ErrorFlags_UnsupportedMethod | kpv_ErrorFlags_UnsupportedFeature;
+    return (errorFlags & kpv_ErrorFlags_EncryptedHeadersError) != 0 && (errorFlags & conflictingFlags) == 0;
 }
 
 static BOOL SZOpenErrorFlagsIndicateUnsupportedArchive(UInt32 errorFlags) {
@@ -85,14 +105,14 @@ static BOOL SZOpenErrorFlagsIndicateUnsupportedArchive(UInt32 errorFlags) {
 
 static NSString* SZOpenArchiveFlagDetails(UInt32 errorFlags) {
     NSMutableArray<NSString*>* messages = [NSMutableArray array];
+    constexpr UInt32 headerErrors = kpv_ErrorFlags_HeadersError | kpv_ErrorFlags_EncryptedHeadersError;
 
     const struct {
         UInt32 flag;
         NSString* key;
     } flagMessages[] = {
         { kpv_ErrorFlags_IsNotArc, @"error.isNotArchive" },
-        { kpv_ErrorFlags_HeadersError, @"error.headersError" },
-        { kpv_ErrorFlags_EncryptedHeadersError, @"error.headersError" },
+        { headerErrors, @"error.headersError" },
         { kpv_ErrorFlags_UnavailableStart, @"error.unavailableStart" },
         { kpv_ErrorFlags_UnconfirmedStart, @"error.unconfirmedStart" },
         { kpv_ErrorFlags_UnexpectedEnd, @"error.unexpectedEnd" },
@@ -109,7 +129,7 @@ static NSString* SZOpenArchiveFlagDetails(UInt32 errorFlags) {
         if ((errorFlags & entry.flag) == 0) {
             continue;
         }
-        if (entry.flag == kpv_ErrorFlags_EncryptedHeadersError) {
+        if (entry.flag == headerErrors && SZOpenErrorFlagsIndicateWrongPassword(errorFlags)) {
             [messages addObject:[NSString stringWithFormat:@"%@ : %@",
                                     SZLocalizedString(entry.key),
                                     SZLocalizedString(@"error.wrongPassword")]];
@@ -138,53 +158,76 @@ static NSString* SZOpenArchiveFailureReason(const CArcErrorInfo& errorInfo) {
 }
 
 NSError* SZOpenArchiveErrorFromPasswordContext(
-    HRESULT result, const CArcErrorInfo& errorInfo, BOOL passwordWasAsked,
+    HRESULT result, const CArcErrorInfo& errorInfo, BOOL /* passwordWasAsked */,
     NSString* archivePath) {
     if (result == E_ABORT) {
         return SZMakeError(SZArchiveErrorCodeUserCancelled,
             SZLocalizedString(@"app.archive.error.operationCancelled"));
     }
 
-    if (result != S_FALSE) {
-        return SZMakeError(
-            result, [NSString stringWithFormat:SZLocalizedString(@"app.archive.error.failedToOpenFormat"), (unsigned)result]);
-    }
-
+    // A password request alone says nothing about why decoding the headers failed.
     const UInt32 errorFlags = errorInfo.GetErrorFlags();
-    const BOOL wrongPassword = passwordWasAsked
-        || SZOpenErrorFlagsIndicateWrongPassword(errorFlags);
-    if (wrongPassword) {
-        return SZMakeDetailedError(SZArchiveErrorCodeWrongPassword,
-            SZLocalizedStringWithFirstPlaceholder(@"archive.cannotOpenEncryptedWrongPassword", archivePath),
-            SZOpenArchiveFailureReason(errorInfo));
+    NSInteger code;
+    NSString* title;
+    if (result != S_FALSE) {
+        code = result;
+        title = [NSString stringWithFormat:SZLocalizedString(@"app.archive.error.failedToOpenFormat"), (unsigned)result];
+    } else if (SZOpenErrorFlagsIndicateWrongPassword(errorFlags)) {
+        code = SZArchiveErrorCodeWrongPassword;
+        title = SZLocalizedStringWithFirstPlaceholder(@"archive.cannotOpenEncryptedWrongPassword", archivePath.lastPathComponent);
+    } else if (SZOpenErrorFlagsIndicateUnsupportedArchive(errorFlags)
+        || (!errorInfo.IsArc_After_NonOpen() && errorInfo.ErrorMessage.IsEmpty())) {
+        code = SZArchiveErrorCodeUnsupportedArchive;
+        title = SZLocalizedString(@"archive.unsupportedType");
+    } else {
+        code = SZArchiveErrorCodeInvalidArchive;
+        title = SZLocalizedStringWithFirstPlaceholder(@"archive.cannotOpenFileAsArchive", archivePath.lastPathComponent);
     }
 
-    if (SZOpenErrorFlagsIndicateUnsupportedArchive(errorFlags)) {
-        return SZMakeDetailedError(SZArchiveErrorCodeUnsupportedArchive,
-            SZLocalizedString(@"archive.unsupportedType"),
-            SZOpenArchiveFailureReason(errorInfo));
-    }
-
-    if (!errorInfo.IsArc_After_NonOpen() && errorInfo.ErrorMessage.IsEmpty()) {
-        return SZMakeDetailedError(SZArchiveErrorCodeUnsupportedArchive,
-            SZLocalizedString(@"archive.unsupportedType"),
-            SZOpenArchiveFailureReason(errorInfo));
-    }
-
-    return SZMakeDetailedError(SZArchiveErrorCodeInvalidArchive,
-        SZLocalizedStringWithFirstPlaceholder(@"archive.cannotOpenFileAsArchive", archivePath),
-        SZOpenArchiveFailureReason(errorInfo));
+    NSError* error = SZMakeDetailedError(code, title, SZOpenArchiveFailureReason(errorInfo));
+    return SZEnrichErrorWithDiagnostics(error, nullptr, archivePath);
 }
 
-static NSError*
-SZOpenArchiveErrorFromResult(HRESULT result, const CArcErrorInfo& errorInfo,
-    const SZOpenCallbackUI& callbackUI,
-    NSString* archivePath) {
-    return SZOpenArchiveErrorFromPasswordContext(result, errorInfo,
-        callbackUI.PasswordWasAsked, archivePath);
+static BOOL SZArchiveIsSolid(IInArchive* archive) {
+    NWindows::NCOM::CPropVariant value;
+    if (!archive || archive->GetArchiveProperty(kpidSolid, &value) != S_OK)
+        return NO;
+    if (value.vt == VT_BOOL)
+        return value.boolVal != VARIANT_FALSE;
+    if (value.vt == VT_UI4)
+        return value.ulVal != 0;
+    if (value.vt == VT_I4)
+        return value.lVal != 0;
+    return NO;
 }
+
+@interface SZArchiveOpenMetadata : NSObject
+@property (nonatomic, copy, readonly, nullable) NSString* formatName;
+@property (nonatomic, readonly) BOOL canWrite;
+@property (nonatomic, readonly) BOOL solidArchive;
+@end
+
+@implementation SZArchiveOpenMetadata
+
+- (instancetype)initWithLink:(CArchiveLink&)link codecs:(const CCodecs&)codecs {
+    if ((self = [super init])) {
+        const int formatIndex = link.Arcs.Back().FormatIndex;
+        if (formatIndex >= 0) {
+            const CArcInfoEx& format = codecs.Formats[formatIndex];
+            _formatName = [ToNS(format.Name) copy];
+            _canWrite = format.UpdateEnabled;
+        }
+        _solidArchive = SZArchiveIsSolid(link.GetArchive());
+    }
+    return self;
+}
+
+@end
 
 @interface SZArchive ()
+// Main-thread readers must not wait for an operation that is itself waiting for a UI prompt.
+@property (atomic, strong, nullable) SZArchiveOpenMetadata* openMetadata;
+
 - (BOOL)extractEntries:(NSArray<NSNumber*>*)indices
                 toPath:(NSString*)destinationPath
               settings:(SZExtractionSettings*)settings
@@ -226,7 +269,8 @@ SZOpenArchiveErrorFromResult(HRESULT result, const CArcErrorInfo& errorInfo,
 - (void)updateCachedPasswordFromExtractCallback:
             (SZFolderExtractCallback*)callback
                                          result:(HRESULT)result {
-    if (result == S_OK && callback->PasswordIsDefined) {
+    // Extract can return S_OK even when the handler reported per-item errors.
+    if (result == S_OK && callback->NumErrors == 0 && callback->PasswordIsDefined) {
         [self storeCachedPassword:callback->Password defined:true];
         return;
     }
@@ -417,19 +461,8 @@ SZOpenArchiveErrorFromResult(HRESULT result, const CArcErrorInfo& errorInfo,
         }
         return NO;
     }
-    CIntVector excludedFormats;
-    CObjectVector<CProperty> props;
-
-    COpenOptions options;
-    options.codecs = codecs;
-    options.types = &types;
-    options.excludedFormats = &excludedFormats;
-    options.props = &props;
-    options.stdInMode = false;
-    options.stream = NULL;
-    options.filePath = ToU(path);
-
     SZOperationSession* resolvedSession = session ?: [SZOperationSession makeDefaultSession];
+    const BOOL canRetryInteractivePassword = (password == nil && resolvedSession.passwordRequestHandler != nil);
     SZOpenCallbackUI callbackUI;
     callbackUI.Session = resolvedSession;
     callbackUI.ArchivePath = ToU(path ?: @"");
@@ -439,11 +472,44 @@ SZOpenArchiveErrorFromResult(HRESULT result, const CArcErrorInfo& errorInfo,
         callbackUI.Password = ToU(password);
     }
 
-    HRESULT res = _arcLink->Open3(options, &callbackUI);
-    if (res != S_OK) {
+    for (;;) {
+        // COpenOptions is mutated in-place by CArc::OpenStreamOrFile (setting options.stream),
+        // so each open attempt must start with a fresh COpenOptions instance.
+        CObjectVector<COpenType> attemptTypes = types;
+        CIntVector excludedFormats;
+        CObjectVector<CProperty> props;
+        COpenOptions options;
+        options.codecs = codecs;
+        options.types = &attemptTypes;
+        options.excludedFormats = &excludedFormats;
+        options.props = &props;
+        options.stdInMode = false;
+        options.stream = NULL;
+        options.filePath = ToU(path);
+
+        HRESULT res = _arcLink->Open3(options, &callbackUI);
+        if (res == S_OK) {
+            break;
+        }
+
+        NSError* openError = SZOpenArchiveErrorFromPasswordContext(res, _arcLink->NonOpen_ErrorInfo,
+            callbackUI.PasswordWasAsked, _archivePath);
+        if (canRetryInteractivePassword
+            && res == S_FALSE
+            && callbackUI.PasswordWasAsked
+            && callbackUI.PasswordIsDefined
+            && openError.code == SZArchiveErrorCodeWrongPassword
+            && ![resolvedSession shouldCancel]) {
+            _arcLink = std::make_unique<CArchiveLink>();
+            callbackUI.Password.Wipe_and_Empty();
+            callbackUI.PasswordIsDefined = false;
+            callbackUI.PasswordWasAsked = false;
+            callbackUI.RetryAfterWrongPassword = true;
+            continue;
+        }
+
         if (error) {
-            *error = SZOpenArchiveErrorFromResult(res, _arcLink->NonOpen_ErrorInfo,
-                callbackUI, _archivePath);
+            *error = openError;
         }
         return NO;
     }
@@ -454,6 +520,7 @@ SZOpenArchiveErrorFromResult(HRESULT result, const CArcErrorInfo& errorInfo,
     _openType = [openType copy];
     _isOpen = YES;
     _entrySnapshotIdentifier = [NSUUID UUID];
+    self.openMetadata = [[SZArchiveOpenMetadata alloc] initWithLink:*_arcLink codecs:*codecs];
     return YES;
 }
 
@@ -463,6 +530,7 @@ SZOpenArchiveErrorFromResult(HRESULT result, const CArcErrorInfo& errorInfo,
     if (_isOpen)
         _arcLink->Close();
     _isOpen = NO;
+    self.openMetadata = nil;
     _openType = nil;
     _entrySnapshotIdentifier = nil;
     _zipPasswords.Clear();
@@ -472,27 +540,15 @@ SZOpenArchiveErrorFromResult(HRESULT result, const CArcErrorInfo& errorInfo,
 // MARK: - Properties
 
 - (NSString*)formatName {
-    SZArchiveOperationGuard operationGuard(self);
-
-    if (!_isOpen)
-        return nil;
-    const CArc& arc = _arcLink->Arcs.Back();
-    CCodecs* c = SZGetCodecs();
-    if (!c || arc.FormatIndex < 0)
-        return nil;
-    return ToNS(c->Formats[arc.FormatIndex].Name);
+    return self.openMetadata.formatName;
 }
 
 - (BOOL)canWrite {
-    SZArchiveOperationGuard operationGuard(self);
+    return self.openMetadata.canWrite;
+}
 
-    if (!_isOpen)
-        return NO;
-    const CArc& arc = _arcLink->Arcs.Back();
-    CCodecs* c = SZGetCodecs();
-    if (!c || arc.FormatIndex < 0)
-        return NO;
-    return c->Formats[arc.FormatIndex].UpdateEnabled;
+- (BOOL)isSolidArchive {
+    return self.openMetadata.solidArchive;
 }
 
 - (NSArray<SZArchiveEntryProperty*>*)entryProperties {
@@ -537,28 +593,6 @@ SZOpenArchiveErrorFromResult(HRESULT result, const CArcErrorInfo& errorInfo,
     if (value.vt == VT_I4)
         return value.lVal < 0 ? 0 : (uint64_t)value.lVal;
     return 0;
-}
-
-- (BOOL)isSolidArchive {
-    SZArchiveOperationGuard operationGuard(self);
-
-    if (!_isOpen)
-        return NO;
-    IInArchive* archive = _arcLink->GetArchive();
-    if (!archive)
-        return NO;
-
-    NWindows::NCOM::CPropVariant value;
-    if (archive->GetArchiveProperty(kpidSolid, &value) != S_OK)
-        return NO;
-
-    if (value.vt == VT_BOOL)
-        return value.boolVal != VARIANT_FALSE;
-    if (value.vt == VT_UI4)
-        return value.ulVal != 0;
-    if (value.vt == VT_I4)
-        return value.lVal != 0;
-    return NO;
 }
 
 - (NSUInteger)entryCount {
@@ -728,34 +762,31 @@ static CExtractNtOptions SZExtractNtOptionsForSettings(SZExtractionSettings* set
 
 static BOOL CheckExtractResult(SZFolderExtractCallback* fae, HRESULT r,
     NSError** error) {
+    if (r == S_OK && fae->NumErrors == 0)
+        return YES;
+    if (!error)
+        return NO;
     if (r == E_ABORT) {
-        if (error)
-            *error = SZMakeError(SZArchiveErrorCodeUserCancelled,
-                SZLocalizedString(@"app.archive.error.cancelled"));
+        *error = SZMakeError(SZArchiveErrorCodeUserCancelled,
+            SZLocalizedString(@"app.archive.error.cancelled"));
         return NO;
     }
+
+    SZArchiveErrorCode code;
+    NSString* title;
     if (fae->PasswordWasWrong) {
-        if (error)
-            *error = SZMakeDetailedError(SZArchiveErrorCodeWrongPassword, SZLocalizedString(@"error.wrongPasswordGeneric"),
-                fae->LastErrorMessage.IsEmpty() ? nil : ToNS(fae->LastErrorMessage));
-        return NO;
+        code = SZArchiveErrorCodeWrongPassword;
+        title = SZLocalizedString(@"error.wrongPasswordGeneric");
+    } else {
+        code = r == S_OK ? SZArchiveErrorCodePartialFailure : SZArchiveErrorCodeExtractionFailed;
+        title = fae->TestMode ? SZLocalizedString(@"app.archive.error.testFailed")
+                              : SZLocalizedString(@"app.archive.error.extractionFailed");
     }
-    if (r == S_OK && fae->NumErrors > 0) {
-        NSString* title = [NSString stringWithFormat:@"%@ %u",
-            SZLocalizedString(@"progress.errors"), fae->NumErrors];
-        NSString* failureReason = fae->LastErrorMessage.IsEmpty() ? nil : ToNS(fae->LastErrorMessage);
-        if (error)
-            *error = SZMakeDetailedError(SZArchiveErrorCodePartialFailure, title,
-                failureReason);
-        return NO;
-    }
-    if (r != S_OK) {
-        if (error)
-            *error = SZMakeError(SZArchiveErrorCodeExtractionFailed,
-                SZLocalizedString(@"app.archive.error.extractionFailed"));
-        return NO;
-    }
-    return YES;
+    NSError* failure = SZMakeDetailedError(code, title,
+        fae->LastErrorMessage.IsEmpty() ? nil : ToNS(fae->LastErrorMessage));
+    *error = SZEnrichErrorWithDiagnostics(failure, &fae->Diagnostics,
+        fae->ArchivePath.IsEmpty() ? nil : ToNS(fae->ArchivePath));
+    return NO;
 }
 
 static BOOL EnsureExtractionDirectoryExists(NSString* dest, NSError** error) {
@@ -765,7 +796,7 @@ static BOOL EnsureExtractionDirectoryExists(NSString* dest, NSError** error) {
 
     if (error) {
         const DWORD lastError = GetLastError_noZero_HRESULT();
-        NSString* failureReason = ToNS(NWindows::NError::MyFormatMessage(lastError));
+        NSString* failureReason = SZFormatSystemErrorMessage(lastError);
         *error = SZMakeDetailedError(SZArchiveErrorCodeExtractionFailed,
             SZLocalizedString(@"create.errorFolder"),
             failureReason);
@@ -952,59 +983,75 @@ static HRESULT SZExtractAndFinalize(IInArchive* archive,
     const CArc& arc = _arcLink->Arcs.Back();
 
     SZOperationSession* resolvedSession = session ?: [SZOperationSession makeDefaultSession];
-    SZFolderExtractCallback* faeSpec = new SZFolderExtractCallback;
-    CMyComPtr<IFolderArchiveExtractCallback> faeCallback(faeSpec);
-    faeSpec->Session = resolvedSession;
-    faeSpec->ArchivePath = ToU(_archivePath);
-    faeSpec->TestMode = true;
-    [self configureExtractPasswordForCallback:faeSpec explicitPassword:nil];
-
     const bool isZip = [self.formatName.lowercaseString isEqualToString:@"zip"];
-    SZZipExtractionProgress zipProgress;
-    std::vector<UInt32> testIndices;
-    if (isZip) {
-        UInt32 itemCount = 0;
-        HRESULT r = archive->GetNumberOfItems(&itemCount);
-        if (r != S_OK)
-            return CheckExtractResult(faeSpec, r, error);
-        testIndices.reserve(itemCount);
-        for (UInt32 index = 0; index < itemCount; ++index)
-            testIndices.push_back(index);
-        std::vector<UInt32> verifiedIndices;
-        r = SZPrepareZipPasswords(archive, testIndices, _zipPasswords, nil,
-            _cachedPasswordIsDefined ? _cachedPassword : nil,
-            faeSpec, true, verifiedIndices, zipProgress);
-        [self updateCachedPasswordFromZipEntriesWithResult:r callback:faeSpec];
-        if (r != S_OK || faeSpec->NumErrors > 0)
-            return CheckExtractResult(faeSpec, r, error);
-        // Encrypted entries have already been tested, including cached ones.
-        std::sort(verifiedIndices.begin(), verifiedIndices.end());
-        std::erase_if(testIndices, [&](UInt32 index) {
-            return std::binary_search(verifiedIndices.begin(), verifiedIndices.end(), index);
-        });
+    const bool canRetryArchivePassword = (!isZip && !_cachedPasswordIsDefined && resolvedSession.passwordRequestHandler != nil);
+    bool retryAfterWrongPassword = false;
+
+    for (;;) {
+        SZFolderExtractCallback* faeSpec = new SZFolderExtractCallback;
+        CMyComPtr<IFolderArchiveExtractCallback> faeCallback(faeSpec);
+        faeSpec->Session = resolvedSession;
+        faeSpec->ArchivePath = ToU(_archivePath);
+        faeSpec->TestMode = true;
+        faeSpec->RetryAfterWrongPassword = retryAfterWrongPassword;
+        [self configureExtractPasswordForCallback:faeSpec explicitPassword:nil];
+
+        SZZipExtractionProgress zipProgress;
+        std::vector<UInt32> testIndices;
+        if (isZip) {
+            UInt32 itemCount = 0;
+            HRESULT r = archive->GetNumberOfItems(&itemCount);
+            if (r != S_OK)
+                return CheckExtractResult(faeSpec, r, error);
+            testIndices.reserve(itemCount);
+            for (UInt32 index = 0; index < itemCount; ++index)
+                testIndices.push_back(index);
+            std::vector<UInt32> verifiedIndices;
+            r = SZPrepareZipPasswords(archive, testIndices, _zipPasswords, nil,
+                _cachedPasswordIsDefined ? _cachedPassword : nil,
+                faeSpec, true, verifiedIndices, zipProgress);
+            [self updateCachedPasswordFromZipEntriesWithResult:r callback:faeSpec];
+            if (r != S_OK || faeSpec->NumErrors > 0)
+                return CheckExtractResult(faeSpec, r, error);
+            // Encrypted entries have already been tested, including cached ones.
+            std::sort(verifiedIndices.begin(), verifiedIndices.end());
+            std::erase_if(testIndices, [&](UInt32 index) {
+                return std::binary_search(verifiedIndices.begin(), verifiedIndices.end(), index);
+            });
+        }
+
+        CArchiveExtractCallback* ecs = new CArchiveExtractCallback;
+        CMyComPtr<IArchiveExtractCallback> ec(ecs);
+        CExtractNtOptions ntOptions = SZExtractNtOptionsForSettings(nil);
+        UStringVector removePathParts;
+
+        ecs->InitForMulti(false, NExtract::NPathMode::kFullPaths,
+            NExtract::NOverwriteMode::kOverwrite,
+            NExtract::NZoneIdMode::kNone, false);
+        ecs->Init(ntOptions, NULL, &arc, faeCallback, false, true, FString(),
+            removePathParts, false, arc.GetEstmatedPhySize());
+
+        CMyComPtr<IArchiveExtractCallback> passwordCallback;
+        if (isZip)
+            passwordCallback = SZZipExtractionCallback(ec, _zipPasswords, zipProgress);
+        HRESULT r = SZExtractAndFinalize(archive,
+            isZip ? testIndices.data() : nullptr,
+            isZip ? (UInt32)testIndices.size() : UINT32_MAX, 1,
+            isZip ? passwordCallback : ec, ecs);
+        if (!isZip)
+            [self updateCachedPasswordFromExtractCallback:faeSpec result:r];
+
+        if (canRetryArchivePassword
+            && r == S_OK
+            && faeSpec->PasswordWasAsked
+            && faeSpec->PasswordWasWrong
+            && ![resolvedSession shouldCancel]) {
+            [resolvedSession clearIssues];
+            retryAfterWrongPassword = true;
+            continue;
+        }
+        return CheckExtractResult(faeSpec, r, error);
     }
-
-    CArchiveExtractCallback* ecs = new CArchiveExtractCallback;
-    CMyComPtr<IArchiveExtractCallback> ec(ecs);
-    CExtractNtOptions ntOptions = SZExtractNtOptionsForSettings(nil);
-    UStringVector removePathParts;
-
-    ecs->InitForMulti(false, NExtract::NPathMode::kFullPaths,
-        NExtract::NOverwriteMode::kOverwrite,
-        NExtract::NZoneIdMode::kNone, false);
-    ecs->Init(ntOptions, NULL, &arc, faeCallback, false, true, FString(),
-        removePathParts, false, arc.GetEstmatedPhySize());
-
-    CMyComPtr<IArchiveExtractCallback> passwordCallback;
-    if (isZip)
-        passwordCallback = SZZipExtractionCallback(ec, _zipPasswords, zipProgress);
-    HRESULT r = SZExtractAndFinalize(archive,
-        isZip ? testIndices.data() : nullptr,
-        isZip ? (UInt32)testIndices.size() : UINT32_MAX, 1,
-        isZip ? passwordCallback : ec, ecs);
-    if (!isZip)
-        [self updateCachedPasswordFromExtractCallback:faeSpec result:r];
-    return CheckExtractResult(faeSpec, r, error);
 }
 
 + (NSArray<SZFormatInfo*>*)supportedFormats {
@@ -1099,19 +1146,18 @@ static HRESULT SZExtractAndFinalize(IInArchive* archive,
     public:
         __weak SZOperationSession* session;
         NSMutableDictionary* results;
-        UString failureDescription;
-        UString failureReason;
-        HRESULT failureResult;
+        FString failurePath;
+        DWORD failureErrorCode = 0;
+        bool failed = false;
         UInt64 totalSize;
 
         HashCB(SZOperationSession* resolvedSession)
             : session(resolvedSession)
             , results([NSMutableDictionary dictionary])
-            , failureResult(S_OK)
             , totalSize(0) {
         }
 
-        bool HasFailure() const { return failureResult != S_OK; }
+        bool HasFailure() const { return failed; }
 
         HRESULT StartScanning() override {
             if (session) {
@@ -1158,7 +1204,7 @@ static HRESULT SZExtractAndFinalize(IInArchive* archive,
             return CheckBreak();
         }
         HRESULT OpenFileError(const FString& path, DWORD errorCode) override {
-            RecordFailure(SZLocalizedString(@"app.archive.error.hashOpenFailed"), path, errorCode);
+            RecordFailure(path, errorCode);
             return S_FALSE;
         }
         HRESULT SetOperationResult(UInt64, const CHashBundle& hb, bool) override {
@@ -1178,7 +1224,7 @@ static HRESULT SZExtractAndFinalize(IInArchive* archive,
             return CheckBreak();
         }
         HRESULT ScanError(const FString& path, DWORD errorCode) override {
-            RecordFailure(SZLocalizedString(@"app.archive.error.hashScanFailed"), path, errorCode);
+            RecordFailure(path, errorCode);
             return S_FALSE;
         }
         HRESULT ScanProgress(const CDirItemsStat&, const FString& path,
@@ -1190,21 +1236,13 @@ static HRESULT SZExtractAndFinalize(IInArchive* archive,
         }
 
     private:
-        void RecordFailure(NSString* description, const FString& path,
-            DWORD errorCode) {
+        void RecordFailure(const FString& path, DWORD errorCode) {
             if (HasFailure()) {
                 return;
             }
-
-            failureDescription = ToU(description ?: @"");
-            failureReason = fs2us(path);
-
-            const UString systemMessage = NWindows::NError::MyFormatMessage(errorCode);
-            if (!failureReason.IsEmpty() && !systemMessage.IsEmpty()) {
-                failureReason += L"\n\n";
-            }
-            failureReason += systemMessage;
-            failureResult = (errorCode == 0) ? E_FAIL : HRESULT_FROM_WIN32(errorCode);
+            failed = true;
+            failurePath = path;
+            failureErrorCode = errorCode;
         }
     };
 
@@ -1214,11 +1252,16 @@ static HRESULT SZExtractAndFinalize(IInArchive* archive,
 
     if (cb.HasFailure()) {
         if (error) {
-            NSString* description = cb.failureDescription.IsEmpty()
-                ? SZLocalizedString(@"app.archive.error.hashFailed")
-                : ToNS(cb.failureDescription);
-            NSString* reason = cb.failureReason.IsEmpty() ? nil : ToNS(cb.failureReason);
-            *error = SZMakeDetailedError(cb.failureResult, description, reason);
+            NSString* failedPath = cb.failurePath.IsEmpty() ? nil : ToNS(fs2us(cb.failurePath));
+            if (const int posixCode = SZPosixErrorCodeFromSystemError(cb.failureErrorCode); posixCode > 0) {
+                *error = [NSError errorWithDomain:NSPOSIXErrorDomain
+                                             code:posixCode
+                                         userInfo:failedPath ? @{ NSFilePathErrorKey : failedPath } : nil];
+            } else {
+                NSError* failure = SZMakeDetailedError((HRESULT)cb.failureErrorCode,
+                    SZLocalizedString(@"app.archive.error.hashFailed"), SZFormatSystemErrorMessage(cb.failureErrorCode));
+                *error = SZEnrichErrorWithDiagnostics(failure, nullptr, failedPath);
+            }
         }
         return nil;
     }

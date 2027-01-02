@@ -38,7 +38,6 @@ struct FileManagerExtractionMaterialization: @unchecked Sendable {
             in: parentURL,
             prefix: FileManagerTemporaryDirectorySupport.extractionSidecarPrefix,
             fileManager: fileManager,
-            failureDescription: "A sidecar extraction directory could not be created.",
         )
         return FileManagerExtractionMaterialization(
             finalURL: standardizedFinalURL,
@@ -60,10 +59,7 @@ struct FileManagerExtractionMaterialization: @unchecked Sendable {
         let rootComponents = publishRootURL.standardizedFileURL.pathComponents
         let outputComponents = stagedURL.standardizedFileURL.pathComponents
         guard outputComponents.starts(with: rootComponents) else {
-            throw CocoaError(.fileReadCorruptFile, userInfo: [
-                NSFilePathErrorKey: stagedURL.path,
-                NSLocalizedDescriptionKey: "The extraction reported an output outside its staging directory.",
-            ])
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: stagedURL.path])
         }
         return outputComponents.dropFirst(rootComponents.count).reduce(finalURL) {
             $0.appendingPathComponent($1)
@@ -92,9 +88,7 @@ struct FileManagerExtractionMaterialization: @unchecked Sendable {
     func finish(operationError: Error?) throws {
         guard fileManager.fileExists(atPath: publishRootURL.path) else {
             if sidecarContainsItems() {
-                let recoveryURL = revealSidecarIfPossible()
-                throw recoveryError(operationError: operationError,
-                                    recoveryURL: recoveryURL)
+                throw recoveryError(operationError ?? noPublishedOutputError())
             }
 
             try? fileManager.removeItem(at: sidecarURL)
@@ -109,10 +103,7 @@ struct FileManagerExtractionMaterialization: @unchecked Sendable {
             try? fileManager.removeItem(at: sidecarURL)
             noteFileSystemChanged([finalURL, finalURL.deletingLastPathComponent()])
         } catch {
-            let recoveryURL = revealSidecarIfPossible()
-            throw publishError(error,
-                               operationError: operationError,
-                               recoveryURL: recoveryURL)
+            throw recoveryError(error, secondaryError: operationError)
         }
 
         if let operationError {
@@ -165,11 +156,7 @@ struct FileManagerExtractionMaterialization: @unchecked Sendable {
             let errorCode = errno
             throw NSError(domain: NSPOSIXErrorDomain,
                           code: Int(errorCode),
-                          userInfo: [
-                              NSFilePathErrorKey: destinationURL.path,
-                              NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain,
-                                                            code: Int(errorCode)),
-                          ])
+                          userInfo: [NSFilePathErrorKey: destinationURL.path])
         }
     }
 
@@ -213,54 +200,90 @@ struct FileManagerExtractionMaterialization: @unchecked Sendable {
     }
 
     private func noPublishedOutputError() -> NSError {
-        NSError(domain: NSCocoaErrorDomain,
-                code: NSFileNoSuchFileError,
-                userInfo: [
-                    NSFilePathErrorKey: publishRootURL.path,
-                    NSLocalizedDescriptionKey: "The extraction did not produce an item to publish.",
-                ])
+        CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: finalURL.path]) as NSError
     }
 
-    private func recoveryError(operationError: Error?,
-                               recoveryURL: URL) -> NSError
-    {
-        var userInfo: [String: Any] = [
-            NSFilePathErrorKey: recoveryURL.path,
-            NSLocalizedDescriptionKey: "The extracted item could not be published.",
-            NSLocalizedFailureReasonErrorKey: "Partial output was kept at \(recoveryURL.path).",
-        ]
-        if let operationError {
-            userInfo[NSUnderlyingErrorKey] = operationError
-        }
-        return NSError(domain: NSCocoaErrorDomain,
-                       code: NSFileWriteUnknownError,
-                       userInfo: userInfo)
-    }
-
-    private func publishError(_ publishError: Error,
-                              operationError: Error?,
-                              recoveryURL: URL) -> NSError
-    {
-        var userInfo: [String: Any] = [
-            NSFilePathErrorKey: finalURL.path,
-            NSLocalizedDescriptionKey: "The extracted item could not be published.",
-            NSLocalizedFailureReasonErrorKey: "Partial output was kept at \(recoveryURL.path).",
-            NSUnderlyingErrorKey: publishError,
-        ]
-        if let operationError {
-            userInfo["ShichiZipExtractionError"] = operationError
-        }
-        return NSError(domain: NSCocoaErrorDomain,
-                       code: NSFileWriteUnknownError,
-                       userInfo: userInfo)
+    private func recoveryError(_ error: Error, secondaryError: Error? = nil) -> NSError {
+        // The recovery folder is not the archive or destination that failed.
+        let recoveryURL = revealSidecarIfPossible()
+        return szFileOperationError(error, fallbackURL: finalURL,
+                                    recoverySuggestion: SZL10n.string("app.extract.recoveryLocation", recoveryURL.path),
+                                    secondaryError: secondaryError)
     }
 
     private func noteFileSystemChanged(_ urls: [URL]) {
-        let paths = urls.map(\.path)
-        DispatchQueue.main.async {
-            for path in paths {
-                NSWorkspace.shared.noteFileSystemChanged(path)
+        Task { @MainActor in
+            for url in urls {
+                NSWorkspace.shared.noteFileSystemChanged(url.path)
             }
+        }
+    }
+}
+
+extension ArchiveHierarchy {
+    init(entries: [ArchiveItem]) {
+        self.init(records: entries.enumerated().map { itemIndex, entry in
+            ArchiveHierarchyRecord(itemIndex: itemIndex,
+                                   pathParts: entry.pathParts,
+                                   isDirectory: entry.isDirectory)
+        })
+    }
+}
+
+/// Capture the exact rows and source presented in a copy or extraction prompt.
+/// Do not hold an operation lease across a sheet: the archive may close while it is open.
+struct FileManagerArchiveOperationInput {
+    enum Action { case copy, extract }
+
+    private let archive: SZArchive
+    private let snapshotIdentifier: UUID
+    private let currentSubdir: String
+    let items: [ArchiveItem]
+    let baseDirectoryURL: URL
+    let sourceInfo: FileManagerOperationSourceInfo
+    let suggestedExtractFolderName: String?
+
+    init?(level: FileManagerArchiveLevel,
+          selection: FileManagerPaneSelectionState,
+          action: Action)
+    {
+        guard let snapshotIdentifier = level.entrySnapshotIdentifier,
+              level.operationGate.canStartOperation else { return nil }
+        let items = switch action {
+        case .copy: selection.archiveItems
+        case .extract: selection.archiveItemsForSelectionOrDisplayedItems
+        }
+        guard !items.isEmpty else { return nil }
+
+        archive = level.archive
+        self.snapshotIdentifier = snapshotIdentifier
+        currentSubdir = level.currentSubdir
+        self.items = items
+        baseDirectoryURL = level.filesystemDirectory
+        sourceInfo = FileManagerItemPresentation.archiveOperationSourceInfo(
+            location: level.sourceTreeLocationDisplayPath,
+            items: items,
+            previewItemLimit: 5,
+        )
+        suggestedExtractFolderName = if action == .extract {
+            currentSubdir.split(separator: "/").last.map(String.init)
+                ?? URL(filePath: level.archivePath, directoryHint: .notDirectory).deletingPathExtension().lastPathComponent
+        } else {
+            nil
+        }
+    }
+
+    func validate(against level: FileManagerArchiveLevel?) throws {
+        guard let level,
+              level.archive === archive,
+              level.currentSubdir.utf8.elementsEqual(currentSubdir.utf8),
+              level.entrySnapshotIdentifier == snapshotIdentifier,
+              level.operationGate.canStartOperation,
+              archive.entrySnapshotIdentifier == snapshotIdentifier
+        else {
+            throw CocoaError(.fileReadUnknown, userInfo: [
+                NSLocalizedDescriptionKey: SZL10n.string("app.fileManager.error.cannotExtractSelected"),
+            ])
         }
     }
 }
@@ -268,8 +291,19 @@ struct FileManagerExtractionMaterialization: @unchecked Sendable {
 struct FileManagerArchiveExtractionContext {
     let archive: SZArchive
     let allEntries: [ArchiveItem]
+    let hierarchy: ArchiveHierarchy?
     let currentSubdir: String
     let quarantineSourceArchivePath: String?
+
+    init(archive: SZArchive, allEntries: [ArchiveItem], hierarchy: ArchiveHierarchy? = nil,
+         currentSubdir: String, quarantineSourceArchivePath: String?)
+    {
+        self.archive = archive
+        self.allEntries = allEntries
+        self.hierarchy = hierarchy
+        self.currentSubdir = currentSubdir
+        self.quarantineSourceArchivePath = quarantineSourceArchivePath
+    }
 }
 
 /// Prepared extraction work is handed to ArchiveOperationRunner; archive/session access is coordinated by the caller.
@@ -291,6 +325,7 @@ struct FileManagerPreparedExtraction: @unchecked Sendable {
     nonisolated func perform(session: SZOperationSession?,
                              collectOutputURLs: Bool) throws -> [URL]
     {
+        defer { withExtendedLifetime(archiveOperationLease) {} }
         if materializeNewDestination,
            settings.pathMode != .absolutePaths,
            let materialization = try FileManagerExtractionMaterialization.prepareNewDestination(
@@ -351,7 +386,8 @@ enum FileManagerArchiveExtraction {
                         materializeNewDestination: Bool = true) -> FileManagerPreparedExtraction?
     {
         let indices = entryIndices(for: items,
-                                   allEntries: context.allEntries)
+                                   allEntries: context.allEntries,
+                                   hierarchy: context.hierarchy)
         guard !indices.isEmpty else { return nil }
 
         let settings = extractionSettings(context: context,
@@ -419,7 +455,7 @@ enum FileManagerArchiveExtraction {
                           code: NSFileWriteFileExistsError,
                           userInfo: [
                               NSFilePathErrorKey: destinationURL.path,
-                              NSLocalizedDescriptionKey: "The extraction destination already exists.",
+                              NSLocalizedDescriptionKey: SZL10n.upstream("archive.fileAlreadyExists", destinationURL.lastPathComponent),
                           ])
         }
 
@@ -467,22 +503,19 @@ enum FileManagerArchiveExtraction {
     }
 
     static func entryIndices(for selectedItems: [ArchiveItem],
-                             allEntries: [ArchiveItem]) -> [NSNumber]
+                             allEntries: [ArchiveItem],
+                             hierarchy: ArchiveHierarchy? = nil) -> [NSNumber]
     {
         var indices = Set<Int>()
-        let hierarchy = ArchiveHierarchy(records: allEntries.enumerated().map { itemIndex, entry in
-            ArchiveHierarchyRecord(itemIndex: itemIndex,
-                                   pathParts: entry.pathParts,
-                                   isDirectory: entry.isDirectory)
-        })
+        lazy var directoryIndex = hierarchy ?? ArchiveHierarchy(entries: allEntries)
 
         for item in selectedItems {
             if item.index >= 0 {
                 indices.insert(item.index)
             }
 
-            if item.isDirectory || item.index < 0, let directory = hierarchy.directory(at: item.pathParts) {
-                for itemIndex in hierarchy.recordIndices(in: directory) {
+            if item.isDirectory || item.index < 0, let directory = directoryIndex.directory(at: item.pathParts) {
+                for itemIndex in directoryIndex.recordIndices(in: directory) {
                     let entry = allEntries[itemIndex]
                     if entry.index >= 0 {
                         indices.insert(entry.index)
@@ -515,13 +548,5 @@ enum FileManagerArchiveExtraction {
             settings.pathPrefixToStrip = context.currentSubdir
         }
         return settings
-    }
-
-    private static func normalizeArchivePath(_ path: String) -> String {
-        var normalized = path
-        while normalized.hasSuffix("/") {
-            normalized.removeLast()
-        }
-        return normalized
     }
 }

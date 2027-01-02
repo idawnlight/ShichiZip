@@ -52,7 +52,7 @@ struct ShortcutSettingsView: View {
                         }
                         .buttonStyle(.borderless)
                         .help(SZL10n.string("app.settings.clear"))
-                        .accessibilityLabel("\(SZL10n.string("app.settings.clear")): \(command.title)")
+                        .accessibilityLabel(SZL10n.labelValue(label: SZL10n.colonLabel("app.settings.clear"), value: command.title))
                         .disabled(store.shortcut(for: command) == nil)
                     }
                 }

@@ -8,6 +8,33 @@ import XCTest
 
 @MainActor
 final class FileManagerPaneTransferCoordinatorTests: XCTestCase {
+    func testPartialFileDropRefreshesAffectedPanesBeforeShowingFailure() async throws {
+        let coordinator = FileManagerPaneTransferCoordinator()
+        for operation: NSDragOperation in [.copy, .move] {
+            let root = try makeTemporaryDirectory(named: "partial-file-drop")
+            let destination = root.appending(component: "Destination", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+            let file = root.appending(component: "first.txt")
+            let missing = root.appending(component: "missing.txt")
+            try Data("written".utf8).write(to: file)
+            let source = TransferHostProbe()
+            let host = TransferHostProbe()
+            let failed = expectation(description: "Second item failed")
+            host.onError = { [weak host] error in
+                XCTAssertEqual((error as NSError).userInfo[NSFilePathErrorKey] as? String, missing.path)
+                XCTAssertEqual(host?.refreshCount, 1)
+                XCTAssertEqual(source.refreshCount, operation == .move ? 1 : 0)
+                failed.fulfill()
+            }
+            coordinator.beginDroppedFileTransfer([file, missing], to: destination, operation: operation,
+                                                 sourceHost: source, host: host)
+            await fulfillment(of: [failed], timeout: 5)
+            XCTAssertEqual(host.errors.count, 1)
+            XCTAssertEqual(try Data(contentsOf: destination.appending(component: file.lastPathComponent)), Data("written".utf8))
+            XCTAssertEqual(FileManager.default.fileExists(atPath: file.path), operation != .move)
+        }
+    }
+
     func testBeginArchiveTransferRemovesCleanupDirectoryForEmptyURLs() throws {
         let coordinator = FileManagerPaneTransferCoordinator()
         let host = TransferHostProbe()
@@ -99,6 +126,7 @@ final class FileManagerPaneTransferCoordinatorTests: XCTestCase {
         try Data("payload".utf8).write(to: sourceURL)
         let archive = SZArchive()
         let host = TransferHostProbe()
+        let source = TransferHostProbe()
         host.archiveTarget = FileManagerPaneArchiveTransferTarget(archive: archive,
                                                                   subdir: "",
                                                                   archiveURL: tempRoot.appendingPathComponent("closed.7z"))
@@ -108,13 +136,16 @@ final class FileManagerPaneTransferCoordinatorTests: XCTestCase {
 
         XCTAssertTrue(coordinator.beginArchiveTransfer([sourceURL],
                                                        to: (archive: archive, subdir: ""),
-                                                       operation: .copy,
-                                                       sourceHost: nil,
+                                                       operation: .move,
+                                                       sourceHost: source,
                                                        host: host,
                                                        onSuccess: { XCTFail("A failed transfer must not report success.") }))
 
         await fulfillment(of: [failed], timeout: 5)
         XCTAssertEqual(host.errors.count, 1)
+        XCTAssertEqual(source.refreshCount, 1)
+        XCTAssertEqual(host.refreshCount, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sourceURL.path))
         XCTAssertTrue(host.mutatedSelectionPaths.isEmpty)
     }
 }
@@ -133,7 +164,11 @@ private final class TransferHostProbe: FileManagerPaneTransferHost {
     var onError: ((Error) -> Void)?
     private let operationGate = FileManagerArchiveOperationGate()
 
-    func transferRefresh() {}
+    private(set) var refreshCount = 0
+
+    func transferRefresh() {
+        refreshCount += 1
+    }
 
     func transferItem(at _: Int) -> FileManagerPaneItem? {
         nil

@@ -41,6 +41,9 @@ private:
 - (void)storeCachedPassword:(const UString&)password defined:(bool)isDefined;
 @end
 
+NSError* SZEnrichErrorWithDiagnostics(NSError* error,
+    const SZUpdateDiagnostics* _Nullable diagnostics, NSString* _Nullable archivePath);
+
 NSError* SZOpenArchiveErrorFromPasswordContext(
     HRESULT result, const CArcErrorInfo& errorInfo, BOOL passwordWasAsked,
     NSString* _Nullable archivePath);

@@ -1,19 +1,19 @@
 "app.choose" = "Choose";
 "app.chooseDestination" = "Choose destination folder:";
+"app.labelColon" = "%@:";
 "app.optional" = "Optional";
-"app.reenterPassword" = "Retype password";
+
+"app.about.bundleIdLabel" = "Bundle ID";
+"app.about.coreLabel" = "Core";
 
 "app.archive.error.addSourcesDifferentFolders" = "All items added to an open archive must come from the same folder.";
 "app.archive.error.cancelled" = "Cancelled";
-"app.archive.error.compressionCancelled" = "Compression was cancelled";
 "app.archive.error.compressionFailedFormat" = "Compression failed (0x%08X)";
 "app.archive.error.errorNumberPrefix" = "Error #";
 "app.archive.error.extractionFailed" = "Extraction failed";
 "app.archive.error.failedToInitCodecs" = "Failed to init codecs";
 "app.archive.error.failedToOpenFormat" = "Failed to open archive (0x%08X)";
 "app.archive.error.hashFailed" = "Hash calculation failed";
-"app.archive.error.hashOpenFailed" = "Unable to open file for hashing.";
-"app.archive.error.hashScanFailed" = "Unable to scan file for hashing.";
 "app.archive.error.invalidItemName" = "Invalid archive item name.";
 "app.archive.error.invalidItemSelection" = "Invalid archive item selection.";
 "app.archive.error.invalidOpenType" = "Invalid archive open type: %@";
@@ -23,12 +23,10 @@
 "app.archive.error.missingNestedArchive" = "The updated nested archive file is missing.";
 "app.archive.error.missingWindowsSFX" = "The Windows SFX module is missing from the application bundle.";
 "app.archive.error.operationCancelled" = "Operation was cancelled";
-"app.archive.error.operationFailedFormat" = "Operation failed (0x%08X)";
 "app.archive.error.sfxCannotSplitVolumes" = "Windows SFX archives cannot be split into volumes.";
 "app.archive.error.sfxUnsupportedMethod" = "The selected compression method does not support Windows SFX archives.";
+"app.archive.error.testFailed" = "Archive test failed";
 "app.archive.error.zipPasswordRequiresEncryption" = "A password was supplied but no zip encryption method was selected. Choose AES-256 (recommended) or ZipCrypto explicitly before creating the archive.";
-"app.archive.password.enterForArchive" = "Enter password for \"%@\".";
-"app.archive.password.enterForEntry" = "Enter the password for \"%2$@\" in \"%1$@\".";
 "app.archive.updateEncryption.none" = "None";
 "app.archive.updateEncryption.title" = "Update \"%@\"";
 
@@ -39,25 +37,36 @@
 "app.benchmark.insufficientMemory" = "Insufficient Memory";
 "app.benchmark.usableLimit" = "Usable limit: %@ MB";
 
+"app.compress.advancedOptions" = "Advanced Options…";
+"app.compress.error.enterArchivePath" = "Enter an archive path.";
+"app.compress.error.invalidThreadCount" = "Thread count must be a positive number or Auto.";
 "app.compress.excludeMacResources" = "Exclude macOS resource files";
 "app.compress.excludeOfficeLockFiles" = "Exclude document temp files";
 "app.compress.excludeOfficeLockFilesHelp" = "Lock files that Word, WPS and similar apps create next to open documents (~$*, .~*)";
+"app.compress.memoryCompressingShort" = "Compress: %@";
+"app.compress.memoryCompressingWithLimit" = "Compress: %1$@ / %2$@";
+"app.compress.memoryDecompressingShort" = "Decomp: %@";
+"app.compress.memoryLimitShort" = "Memory limit:";
 "app.compress.order" = "Order:";
+"app.compress.saveAs" = "Save as:";
+"app.compress.section.performance" = "Performance & Memory";
+"app.compress.section.updateAndPaths" = "Update & Paths";
+"app.compress.section.volumes" = "Volumes & Parameters";
+"app.compress.splitPlaceholder" = "e.g. 100M, 4G";
+"app.compress.ultraPlusShort" = "Ultra+";
 
-"app.deleteTempFiles.deleteContents" = "Delete \"%@\" and all of its contents?";
-"app.deleteTempFiles.deleteFile" = "Delete \"%@\"?";
-"app.deleteTempFiles.deleteMultiple" = "Delete %d selected items?";
-"app.deleteTempFiles.deleting" = "Deleting selected items…";
-"app.deleteTempFiles.folder" = "Folder:";
+"app.deleteTempFiles.columnItem" = "Item";
 "app.deleteTempFiles.item" = "item";
 "app.deleteTempFiles.items" = "items";
-"app.deleteTempFiles.loading" = "Loading temporary files…";
-"app.deleteTempFiles.title" = "Delete Temporary Files";
+
+"app.dialog.archiveSizeLabel" = "Archive size:";
+"app.dialog.copied" = "Copied";
+"app.dialog.itemsLabel" = "Items:";
 
 "app.extract.createSeparateFolder" = "Create a separate destination folder";
-"app.extract.currentPaths" = "Current Paths";
 "app.extract.inheritQuarantine" = "Inherit quarantine from downloaded file (if applicable)";
 "app.extract.moveToTrash" = "Move compressed file to Trash after extraction";
+"app.extract.recoveryLocation" = "Check this folder for recovered files:\n%@";
 "app.extract.separateFolder" = "Separate folder:";
 
 "app.fileManager.action.addingFilesToArchive" = "Adding files to archive";
@@ -74,8 +83,6 @@
 "app.fileManager.alert.thisArchiveFormat" = "This archive format";
 "app.fileManager.archiveTransfer.addMultiple" = "Add %d item(s) to archive?";
 "app.fileManager.archiveTransfer.addSingle" = "Add \"%@\" to archive?";
-"app.fileManager.archiveTransfer.archive" = "Archive: %@";
-"app.fileManager.archiveTransfer.folder" = "Folder: %@";
 "app.fileManager.archiveTransfer.moveMultiple" = "Move %d item(s) to archive?";
 "app.fileManager.archiveTransfer.moveSingle" = "Move \"%@\" to archive?";
 "app.fileManager.archiveTransfer.replaceWarning" = "Existing entries with the same name in that location will be replaced without another prompt.";
@@ -96,20 +103,12 @@
 "app.fileManager.enterFolderName" = "Enter folder name.";
 "app.fileManager.enterFullScreen" = "Enter Full Screen";
 "app.fileManager.error.cannotExtractSelected" = "The selected archive items cannot be extracted.";
-"app.fileManager.error.fileAlreadyExists" = "A file named \"%@\" already exists.";
 "app.fileManager.error.nestedArchiveDirty" = "This inner archive already has unsaved changes in another pane or window. Close that modified instance before opening it again.";
 "app.fileManager.error.nestedArchiveSyncFailed" = "The nested archive could not be synchronized because its temporary file is missing.";
 "app.fileManager.error.noAppToOpen" = "No application is available to open \"%@\".";
 "app.fileManager.error.noArchiveItemsToExtract" = "There are no archive items to extract.";
 "app.fileManager.error.noArchiveOpen" = "No archive is open.";
-"app.fileManager.error.pathNotFound" = "The path \"%@\" does not exist.";
-"app.fileManager.error.selectArchiveItems" = "Select one or more archive items first.";
-"app.fileManager.error.trashFailedFirstFailure" = "First failure: \"%@\": %@";
-"app.fileManager.error.trashFailedReason" = "%d of %d selected item(s) could not be moved to Trash.";
-"app.fileManager.error.trashFailedTitle" = "Could not move %d item(s) to Trash.";
-"app.fileManager.error.unableToCreate" = "Unable to create \"%@\".";
 "app.fileManager.fileManager" = "File Manager";
-"app.fileManager.operationNotAvailable" = "Operation Not Available";
 "app.fileManager.quickLook.cannotPreview" = "The current selection cannot be previewed.";
 "app.fileManager.quickLook.cannotPreviewArchive" = "The current archive selection cannot be previewed.";
 "app.fileManager.quickLook.combinedSizeLimit" = "Quick Look previews from archives are limited to %@ for the current selection. The selected files total %@.";
@@ -138,7 +137,6 @@
 "app.fileManager.suspendedDescription" = "This pane has been closed. Click the button below or type a path in the address bar to reopen it.";
 "app.fileManager.testOK" = "Test OK";
 
-"app.launchOpen.action.browse" = "Browse";
 "app.launchOpen.action.extractNow" = "Extract Now";
 "app.launchOpen.countdown" = "Auto-extracts in %ds.";
 "app.launchOpen.title.many" = "Opening %d archives";
@@ -206,9 +204,7 @@
 "app.settings.launchOpen.cancelWindow" = "Cancel window:";
 "app.settings.launchOpen.cancelWindow.secondsSuffix" = "s";
 "app.settings.launchOpen.extractImmediately" = "Extract immediately (Auto-extract)";
-"app.settings.launchOpen.modifier.none" = "None";
 "app.settings.launchOpen.modifierToInvert" = "Modifier to browse instead:";
-"app.settings.launchOpen.revealAfterExtract" = "Reveal extracted items in Finder when done";
 "app.settings.launchOpen.showContents" = "Show contents";
 "app.settings.limitTo" = "Limit to";
 "app.settings.makeDefault" = "Make Default";
@@ -217,6 +213,7 @@
 "app.settings.noDefaultApp" = "No default app";
 "app.settings.noMatchingFileTypes" = "No matching file types";
 "app.settings.openFinderQuickActionsSettings" = "Open Finder Quick Actions Settings";
+"app.settings.preferStandaloneDialogWindows" = "Open sheets and dialogs as standalone windows";
 "app.settings.preset" = "Preset";
 "app.settings.quickActionsDescription" = "Open the Finder Quick Actions page in System Settings and review whether %@'s Quick Actions are currently enabled.";
 "app.settings.quickActionsNote" = "Finder Quick Action enablement is managed by macOS in System Settings.";
@@ -244,7 +241,6 @@
 "app.settings.workingFolderTitle" = "Working folder for temporary archive files:";
 
 "app.shortcut.openSelectedItem" = "Open selected item";
-"app.shortcut.quickLook" = "Quick Look";
 "app.shortcut.switchPanes" = "Switch panes";
 "app.shortcut.toggleDualPane" = "Toggle dual pane";
 "app.shortcut.toggleHiddenFiles" = "Toggle hidden files";
@@ -253,12 +249,45 @@
 "app.view.systemTimeFormat" = "System Format";
 "app.view.unifiedToolbarStyle" = "Unified Style";
 
+"archive.cannotOpenEncryptedWrongPassword" = "Cannot open encrypted archive \"{0}\". Wrong password?";
+"archive.cannotOpenFileAsArchive" = "Cannot open file \"{0}\" as archive";
+"archive.cannotUpdateFile" = "Cannot update file \"{0}\"";
+"archive.fileAlreadyExists" = "A file named \"{0}\" already exists.";
+
+"checksum.calculating" = "Calculating checksum…";
+
+"compress.archiveFormat" = "Format:";
 "compress.browse" = "Browse…";
+"compress.compressionLevel" = "Level:";
+"compress.compressionMethod" = "Method:";
 "compress.cpuThreads" = "CPU threads:";
 "compress.createSFX" = "Create Windows SFX archive";
+"compress.solidBlockSize" = "Solid block:";
+
+"delete.askFile" = "Delete \"{0}\"?";
+"delete.askFolder" = "Delete \"{0}\" and all of its contents?";
+"delete.askMultiple" = "Delete {0} selected items?";
+"delete.deleting" = "Deleting…";
+
+"fileop.copying" = "Copying…";
+"fileop.moving" = "Moving…";
+"fileop.renaming" = "Renaming…";
+
+"menu.copyTo" = "Copy To…";
+"menu.moveTo" = "Move To…";
+
+"progress.elapsedTime" = "Elapsed:";
+"progress.opening" = "Opening…";
+"progress.remainingTime" = "Remaining:";
+"progress.scanning" = "Scanning…";
 
 "settings.current" = "Current folder";
 
 "shell.openArchive" = "Open Archive…";
 
+"split.toVolumesBytes" = "Split size:";
+
+"tools.deleteTempFiles" = "Delete Temporary Files…";
+
+"view.foldersHistory" = "Folders History…";
 "view.showHiddenFiles" = "Show Hidden Files";

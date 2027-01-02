@@ -186,6 +186,35 @@ final class FileManagerPaneDirectoryCoordinatorTests: XCTestCase {
         XCTAssertEqual(host.navigationCompletions.count, 1)
     }
 
+    func testClearedHistoryStaysEmptyAcrossManualAndAutomaticRefreshUntilNavigation() throws {
+        let directoryURL = try makeDirectory(named: "refresh-after-history-clear")
+        let names = OSAllocatedUnfairLock(initialState: ["alpha.txt"])
+        let host = HostSpy()
+        let coordinator = makeCoordinator(host: host, makeSnapshot: { url in
+            Self.snapshot(for: url, names: names.withLock { $0 })
+        })
+        defer { coordinator.tearDown() }
+        XCTAssertTrue(coordinator.loadDirectory(directoryURL))
+        XCTAssertEqual(coordinator.recentDirectoryHistory(), [directoryURL.standardizedFileURL])
+        coordinator.setRecentDirectoryHistory([])
+
+        let refreshed = expectation(description: "manual refresh applied")
+        host.snapshotAppliedExpectation = refreshed
+        coordinator.reloadCurrentDirectoryPreservingSelection()
+        wait(for: [refreshed], timeout: 2)
+        XCTAssertTrue(coordinator.recentDirectoryHistory().isEmpty)
+
+        names.withLock { $0.append("beta.txt") }
+        let changed = expectation(description: "changed snapshot applied")
+        host.snapshotAppliedExpectation = changed
+        coordinator.autoRefreshCurrentDirectoryIfNeeded()
+        wait(for: [changed], timeout: 2)
+        XCTAssertTrue(coordinator.recentDirectoryHistory().isEmpty)
+
+        XCTAssertTrue(coordinator.navigateToDirectory(directoryURL, showError: true))
+        XCTAssertEqual(coordinator.recentDirectoryHistory(), [directoryURL.standardizedFileURL])
+    }
+
     func testAutoRefreshIgnoresUnchangedItems() throws {
         let directoryURL = try makeDirectory(named: "auto-refresh-unchanged")
         let queue = DispatchQueue(label: "DirectoryCoordinatorTests.auto-refresh")

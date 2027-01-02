@@ -8,6 +8,8 @@ schemes:
       executable: ShichiZip
     test:
       config: Debug
+      environmentVariables:
+        SHICHIZIP_TEST_HOST: "1"
       targets:
         - ShichiZipTests
         - ShichiZipUITests
@@ -28,6 +30,8 @@ schemes:
       executable: ShichiZipZS
     test:
       config: Debug
+      environmentVariables:
+        SHICHIZIP_TEST_HOST: "1"
       targets:
         - ShichiZipZSTests
         - ShichiZipZSUITests

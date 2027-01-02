@@ -1,7 +1,8 @@
 #import <Foundation/Foundation.h>
 
-#include <atomic>
+#import "SZPreferences.h"
 #include "SZStringConversion.h"
+#include <atomic>
 
 #define BOOL BOOL_7Z_COMPAT
 #include "CPP/7zip/UI/Agent/Agent.h"
@@ -43,21 +44,17 @@ static NSString* const kSZWorkDirModePreferenceKey = @"WorkDirMode";
 static NSString* const kSZWorkDirPathPreferenceKey = @"WorkDirPath";
 static NSString* const kSZWorkDirRemovableOnlyPreferenceKey = @"WorkDirForRemovableOnly";
 
-using SZWorkDirUserDefaultsProvider = NSUserDefaults* (*)(void);
-static std::atomic<SZWorkDirUserDefaultsProvider> gWorkDirUserDefaultsProvider{nullptr};
+static std::atomic<SZWorkDirPreferencesProvider> gWorkDirPreferencesProvider { nullptr };
 
-extern "C" void SZSetWorkDirUserDefaultsProvider(SZWorkDirUserDefaultsProvider provider) {
-    SZWorkDirUserDefaultsProvider expected = nullptr;
-    gWorkDirUserDefaultsProvider.compare_exchange_strong(expected, provider, std::memory_order_acq_rel);
+void SZSetWorkDirPreferencesProvider(SZWorkDirPreferencesProvider provider) {
+    SZWorkDirPreferencesProvider expected = nullptr;
+    gWorkDirPreferencesProvider.compare_exchange_strong(expected, provider, std::memory_order_acq_rel);
 }
 
-static NSUserDefaults* SZSharedNSUserDefaults(void) {
-    if (SZWorkDirUserDefaultsProvider provider = gWorkDirUserDefaultsProvider.load(std::memory_order_acquire)) {
-        if (NSUserDefaults* defaults = provider()) {
-            return defaults;
-        }
-    }
-    return [NSUserDefaults standardUserDefaults];
+static id<SZPreferences> SZWorkDirPreferences(void) {
+    // Without an installed bridge, keep CInfo's defaults and do not persist anything.
+    auto provider = gWorkDirPreferencesProvider.load(std::memory_order_acquire);
+    return provider ? provider() : nil;
 }
 
 bool SZWorkDirShouldUseConfiguredMode(const FString& path) {
@@ -78,16 +75,16 @@ bool SZWorkDirShouldUseConfiguredMode(const FString& path) {
 namespace NWorkDir {
 
 void CInfo::Save() const {
-    NSUserDefaults* defaults = SZSharedNSUserDefaults();
-    [defaults setInteger:(NSInteger)Mode forKey:kSZWorkDirModePreferenceKey];
+    id<SZPreferences> defaults = SZWorkDirPreferences();
+    [defaults setObject:@((NSInteger)Mode) forKey:kSZWorkDirModePreferenceKey];
     [defaults setObject:SZToNSString(fs2us(Path)) forKey:kSZWorkDirPathPreferenceKey];
-    [defaults setBool:ForRemovableOnly forKey:kSZWorkDirRemovableOnlyPreferenceKey];
+    [defaults setObject:@(ForRemovableOnly) forKey:kSZWorkDirRemovableOnlyPreferenceKey];
 }
 
 void CInfo::Load() {
     SetDefault();
 
-    NSUserDefaults* defaults = SZSharedNSUserDefaults();
+    id<SZPreferences> defaults = SZWorkDirPreferences();
     if ([defaults objectForKey:kSZWorkDirModePreferenceKey] != nil) {
         const NSInteger storedMode = [defaults integerForKey:kSZWorkDirModePreferenceKey];
         switch (storedMode) {

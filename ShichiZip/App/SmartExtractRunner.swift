@@ -2,8 +2,6 @@ import Cocoa
 
 /// Shared smart extraction used by Quick Actions, menus, and launch-open HUD.
 enum SmartExtractRunner {
-    private static let uniqueDestinationFailureDescription = "A unique extraction destination could not be created."
-
     private struct Plan {
         let destinationURL: URL
         let pathPrefixToStrip: String?
@@ -156,7 +154,6 @@ enum SmartExtractRunner {
                 let destinationURL = try FileManager.default.szUniqueDestinationURL(
                     for: desiredDestinationURL,
                     isDirectory: true,
-                    failureDescription: uniqueDestinationFailureDescription,
                 )
                 return Plan(destinationURL: destinationURL,
                             pathPrefixToStrip: topLevelName,
@@ -171,7 +168,6 @@ enum SmartExtractRunner {
                 let destinationURL = try FileManager.default.szUniqueDestinationURL(
                     for: desiredDestinationURL,
                     isDirectory: false,
-                    failureDescription: uniqueDestinationFailureDescription,
                 )
                 return Plan(destinationURL: destinationURL,
                             pathPrefixToStrip: nil,
@@ -189,7 +185,6 @@ enum SmartExtractRunner {
             ? try FileManager.default.szUniqueDestinationURL(
                 for: desiredDestinationURL,
                 isDirectory: true,
-                failureDescription: uniqueDestinationFailureDescription,
             )
             : desiredDestinationURL
         let pathPrefixToStrip: String? = if topLevelNames.count > 1, eliminateDuplicates {

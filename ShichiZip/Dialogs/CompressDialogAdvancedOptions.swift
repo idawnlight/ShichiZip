@@ -260,15 +260,14 @@ extension CompressDialogController {
 
     @MainActor
     struct CompressDialogAdvancedOptionsPresenter {
-        let parentWindow: NSWindow?
         let baseAdvancedOptionsCapabilities: (FormatOption, String?) -> AdvancedOptionsCapabilities
         let adjustedAdvancedOptionsCapabilities: (AdvancedOptionsCapabilities, SZCompressionTimePrecision, FormatOption, String?) -> AdvancedOptionsCapabilities
         let effectiveAdvancedOptions: (FormatOption, MethodOption?, AdvancedOptionsState) -> (state: AdvancedOptionsState, capabilities: AdvancedOptionsCapabilities)
         let makeTimePrecisionOptions: (AdvancedOptionsCapabilities) -> [Option<SZCompressionTimePrecision>]
 
-        func run(for format: FormatOption,
-                 method: MethodOption?,
-                 initialState: AdvancedOptionsState) async -> AdvancedOptionsState?
+        func present(on parent: NSWindow, for format: FormatOption,
+                     method: MethodOption?, initialState: AdvancedOptionsState,
+                     onAccept: @escaping @MainActor (AdvancedOptionsState) -> Void)
         {
             let baseCapabilities = baseAdvancedOptionsCapabilities(format,
                                                                    method?.methodName)
@@ -371,6 +370,7 @@ extension CompressDialogController {
             let preserveAccessTimeCheckbox = NSButton(checkboxWithTitle: SZL10n.string("time.doNotChangeAccessTime"),
                                                       target: nil,
                                                       action: nil)
+            preserveAccessTimeCheckbox.setAccessibilityIdentifier("compress.advanced.preserveAccessTime")
             preserveAccessTimeCheckbox.state = effectiveInitialState.preserveSourceAccessTime ? .on : .off
 
             let timePrecisionSetCheckbox = makeSetCheckbox()
@@ -438,7 +438,7 @@ extension CompressDialogController {
             wrapper.addSubview(contentStack)
 
             NSLayoutConstraint.activate([
-                wrapper.widthAnchor.constraint(equalToConstant: 520),
+                wrapper.widthAnchor.constraint(greaterThanOrEqualToConstant: 520),
                 contentStack.topAnchor.constraint(equalTo: wrapper.topAnchor),
                 contentStack.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
                 contentStack.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor),
@@ -538,8 +538,8 @@ extension CompressDialogController {
             timePrecisionPopup.action = #selector(ActionHandler.invoke(_:))
             refreshControls()
 
-            let controller = SZModalDialogController(style: .informational,
-                                                     title: SZL10n.string("compress.options"),
+            let controller = SZModalDialogController(style: .form,
+                                                     title: SZL10n.strippingTrailingEllipsis(SZL10n.string("app.compress.advancedOptions")),
                                                      message: nil,
                                                      actions: [
                                                          SZDialogAction(title: SZL10n.string("common.cancel"),
@@ -549,45 +549,43 @@ extension CompressDialogController {
                                                      ],
                                                      accessoryView: wrapper,
                                                      preferredFirstResponder: nil)
-            let buttonIndex = await controller.modalResult(for: parentWindow)
-            withExtendedLifetime(refreshHandler) {}
-            guard buttonIndex == 1 else {
-                return nil
+            let host = NSApp.modalWindow === parent && parent.sheetParent == nil ? nil : parent
+            controller.szBeginSheetOrRunModal(for: host) { buttonIndex in
+                // NSControl targets are weak. Keep the refresh actions alive for the entire dialog.
+                withExtendedLifetime(refreshHandler) {}
+                guard buttonIndex == 1 else { return }
+                let updatedState = AdvancedOptionsState(
+                    storeSymbolicLinks: symbolicLinksCheckbox.state == .on,
+                    storeHardLinks: hardLinksCheckbox.state == .on,
+                    storeAlternateDataStreams: alternateDataStreamsCheckbox.state == .on,
+                    storeFileSecurity: fileSecurityCheckbox.state == .on,
+                    preserveSourceAccessTime: preserveAccessTimeCheckbox.state == .on,
+                    storeModificationTime: AdvancedBoolPairState(isSet: modificationTimeRow.setCheckbox.state == .on,
+                                                                 value: modificationTimeRow.valueCheckbox.state == .on),
+                    storeCreationTime: AdvancedBoolPairState(isSet: creationTimeRow.setCheckbox.state == .on,
+                                                             value: creationTimeRow.valueCheckbox.state == .on),
+                    storeAccessTime: AdvancedBoolPairState(isSet: accessTimeRow.setCheckbox.state == .on,
+                                                           value: accessTimeRow.valueCheckbox.state == .on),
+                    setArchiveTimeToLatestFile: AdvancedBoolPairState(isSet: archiveTimeRow.setCheckbox.state == .on,
+                                                                      value: archiveTimeRow.valueCheckbox.state == .on),
+                    timePrecision: AdvancedTimePrecisionState(isSet: timePrecisionSetCheckbox.state == .on,
+                                                              value: currentSelectedTimePrecision()),
+                )
+                onAccept(effectiveAdvancedOptions(format, method, updatedState).state)
             }
-
-            let updatedState = AdvancedOptionsState(
-                storeSymbolicLinks: symbolicLinksCheckbox.state == .on,
-                storeHardLinks: hardLinksCheckbox.state == .on,
-                storeAlternateDataStreams: alternateDataStreamsCheckbox.state == .on,
-                storeFileSecurity: fileSecurityCheckbox.state == .on,
-                preserveSourceAccessTime: preserveAccessTimeCheckbox.state == .on,
-                storeModificationTime: AdvancedBoolPairState(isSet: modificationTimeRow.setCheckbox.state == .on,
-                                                             value: modificationTimeRow.valueCheckbox.state == .on),
-                storeCreationTime: AdvancedBoolPairState(isSet: creationTimeRow.setCheckbox.state == .on,
-                                                         value: creationTimeRow.valueCheckbox.state == .on),
-                storeAccessTime: AdvancedBoolPairState(isSet: accessTimeRow.setCheckbox.state == .on,
-                                                       value: accessTimeRow.valueCheckbox.state == .on),
-                setArchiveTimeToLatestFile: AdvancedBoolPairState(isSet: archiveTimeRow.setCheckbox.state == .on,
-                                                                  value: archiveTimeRow.valueCheckbox.state == .on),
-                timePrecision: AdvancedTimePrecisionState(isSet: timePrecisionSetCheckbox.state == .on,
-                                                          value: currentSelectedTimePrecision()),
-            )
-            return effectiveAdvancedOptions(format,
-                                            method,
-                                            updatedState).state
         }
 
         private static func optionsTypeDescription(for format: FormatOption,
                                                    method: MethodOption?) -> String
         {
-            var description = "\(SZL10n.string("column.type")): \(format.title)"
+            var value = format.title
             if format.codecName.caseInsensitiveCompare("tar") == .orderedSame,
                let methodName = method?.methodName,
                !methodName.isEmpty
             {
-                description += ": \(methodName)"
+                value = SZL10n.labelValue(label: SZL10n.colonLabel(text: format.title), value: methodName)
             }
-            return description
+            return SZL10n.labelValue(label: SZL10n.colonLabel("column.type"), value: value)
         }
     }
 }

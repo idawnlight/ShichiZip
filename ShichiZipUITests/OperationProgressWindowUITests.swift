@@ -1,7 +1,7 @@
 import XCTest
 
-final class OperationProgressWindowUITests: ShichiZipUITestCase {
-    func testRealUnreadableInputProducesAcknowledgedWarningOutcome() throws {
+extension CompressDialogUITests {
+    func checkUnreadableInput() throws {
         let tempDirectory = try makeTemporaryDirectory(named: "ProgressWarnings")
         let readableURL = tempDirectory.appendingPathComponent("readable.txt")
         let unreadableURL = tempDirectory.appendingPathComponent("unreadable.txt")
@@ -9,10 +9,10 @@ final class OperationProgressWindowUITests: ShichiZipUITestCase {
         try createTextFile(at: unreadableURL, content: "must not be archived")
         try FileManager.default.setAttributes([.posixPermissions: 0],
                                               ofItemAtPath: unreadableURL.path)
-        addTeardownBlock {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600],
-                                                   ofItemAtPath: unreadableURL.path)
+        defer {
+            XCTAssertNoThrow(try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: unreadableURL.path))
         }
+        XCTAssertFalse(FileManager.default.isReadableFile(atPath: unreadableURL.path), "The warning fixture must be unreadable")
 
         navigateLeftPane(to: tempDirectory.path)
         let table = leftPaneTable
@@ -56,10 +56,14 @@ final class OperationProgressWindowUITests: ShichiZipUITestCase {
         XCTAssertTrue(compressButton.exists)
         compressButton.click()
 
+        // The live phase and the final outcome share a status label identifier.
+        let close = app.buttons.matching(identifier: "operationProgress.close").firstMatch
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: close)
+        wait(for: [ready], timeout: 15)
         let status = app.staticTexts.matching(
             identifier: "operationProgress.status",
         ).firstMatch
-        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        XCTAssertTrue(status.exists)
         let statusValue = status.value as? String
         let displayedStatus = (statusValue?.isEmpty == false ? statusValue : nil)
             ?? status.label
@@ -83,17 +87,14 @@ final class OperationProgressWindowUITests: ShichiZipUITestCase {
         XCTAssertTrue(waitForFile(at: archiveURL),
                       "The readable input should still produce a committed archive")
 
-        let close = app.buttons.matching(
-            identifier: "operationProgress.close",
-        ).firstMatch
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
         close.click()
-        XCTAssertFalse(status.waitForExistence(timeout: 1))
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: status)
+        wait(for: [dismissed], timeout: 5)
 
         let archivedPaths = try listArchiveContents(archiveURL)
             .split(whereSeparator: \.isNewline)
             .map(String.init)
-        XCTAssertTrue(archivedPaths.contains(readableURL.lastPathComponent))
-        XCTAssertFalse(archivedPaths.contains(unreadableURL.lastPathComponent))
+        XCTAssertEqual(archivedPaths, [readableURL.lastPathComponent])
+        XCTAssertTrue(leftPaneTable.isHittable)
     }
 }

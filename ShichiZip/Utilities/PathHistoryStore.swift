@@ -2,11 +2,11 @@ import Foundation
 
 /// Persists MRU entries while callers retain their path normalization and display rules.
 struct PathHistoryStore {
-    let defaults: UserDefaults
+    let defaults: PreferencesStore
     let entriesKey: String
     let maxEntries: Int
 
-    init(defaults: UserDefaults = SZSharedUserDefaults.defaults, entriesKey: String, maxEntries: Int = 20) {
+    init(defaults: PreferencesStore = SZSharedUserDefaults.defaults, entriesKey: String, maxEntries: Int = 20) {
         self.defaults = defaults
         self.entriesKey = entriesKey
         self.maxEntries = maxEntries

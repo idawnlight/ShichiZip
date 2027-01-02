@@ -1,19 +1,19 @@
 "app.choose" = "选择";
 "app.chooseDestination" = "选择目标文件夹：";
+"app.labelColon" = "%@：";
 "app.optional" = "可选";
-"app.reenterPassword" = "再次输入密码";
+
+"app.about.bundleIdLabel" = "标识符";
+"app.about.coreLabel" = "内核";
 
 "app.archive.error.addSourcesDifferentFolders" = "添加到已打开压缩包的所有项目必须来自同一个文件夹。";
 "app.archive.error.cancelled" = "已取消";
-"app.archive.error.compressionCancelled" = "压缩已取消";
 "app.archive.error.compressionFailedFormat" = "压缩失败 (0x%08X)";
 "app.archive.error.errorNumberPrefix" = "错误 #";
 "app.archive.error.extractionFailed" = "解压失败";
 "app.archive.error.failedToInitCodecs" = "无法初始化编解码器";
 "app.archive.error.failedToOpenFormat" = "无法打开压缩包 (0x%08X)";
 "app.archive.error.hashFailed" = "哈希计算失败";
-"app.archive.error.hashOpenFailed" = "无法打开文件进行哈希计算。";
-"app.archive.error.hashScanFailed" = "无法扫描文件进行哈希计算。";
 "app.archive.error.invalidItemName" = "压缩包项目名称无效。";
 "app.archive.error.invalidItemSelection" = "压缩包项目选择无效。";
 "app.archive.error.invalidOpenType" = "压缩包打开类型无效：%@";
@@ -23,12 +23,10 @@
 "app.archive.error.missingNestedArchive" = "更新后的嵌套压缩包文件缺失。";
 "app.archive.error.missingWindowsSFX" = "应用程序包中缺少 Windows 自解压模块。";
 "app.archive.error.operationCancelled" = "操作已取消";
-"app.archive.error.operationFailedFormat" = "操作失败 (0x%08X)";
 "app.archive.error.sfxCannotSplitVolumes" = "Windows 自解压压缩包不能拆分为分卷。";
 "app.archive.error.sfxUnsupportedMethod" = "所选压缩方法不支持 Windows 自解压压缩包。";
+"app.archive.error.testFailed" = "压缩包测试失败";
 "app.archive.error.zipPasswordRequiresEncryption" = "已提供密码，但未选择 zip 加密方法。请先明确选择 AES-256（推荐）或 ZipCrypto，再创建压缩包。";
-"app.archive.password.enterForArchive" = "请输入「%@」的密码。";
-"app.archive.password.enterForEntry" = "请输入「%1$@」中「%2$@」的密码。";
 "app.archive.updateEncryption.none" = "无";
 "app.archive.updateEncryption.title" = "更新「%@」";
 
@@ -39,25 +37,36 @@
 "app.benchmark.insufficientMemory" = "内存不足";
 "app.benchmark.usableLimit" = "可用上限：%@ MB";
 
+"app.compress.advancedOptions" = "高级选项…";
+"app.compress.error.enterArchivePath" = "请输入压缩包路径。";
+"app.compress.error.invalidThreadCount" = "线程数必须为正整数或 Auto。";
 "app.compress.excludeMacResources" = "排除 macOS 资源文件";
 "app.compress.excludeOfficeLockFiles" = "排除文档临时文件";
 "app.compress.excludeOfficeLockFilesHelp" = "Word、WPS 等打开文档时生成的 ~$*、.~* 文件";
+"app.compress.memoryCompressingShort" = "压缩需 %@";
+"app.compress.memoryCompressingWithLimit" = "压缩需 %1$@ / 上限 %2$@";
+"app.compress.memoryDecompressingShort" = "解压需 %@";
+"app.compress.memoryLimitShort" = "内存上限：";
 "app.compress.order" = "阶数：";
+"app.compress.saveAs" = "输出至：";
+"app.compress.section.performance" = "性能与内存预算";
+"app.compress.section.updateAndPaths" = "更新与路径";
+"app.compress.section.volumes" = "分卷与参数";
+"app.compress.splitPlaceholder" = "如 100M、4G";
+"app.compress.ultraPlusShort" = "极限+";
 
-"app.deleteTempFiles.deleteContents" = "删除「%@」及其全部内容？";
-"app.deleteTempFiles.deleteFile" = "删除「%@」？";
-"app.deleteTempFiles.deleteMultiple" = "删除选中的 %d 个项目？";
-"app.deleteTempFiles.deleting" = "正在删除选中项…";
-"app.deleteTempFiles.folder" = "文件夹：";
+"app.deleteTempFiles.columnItem" = "项目";
 "app.deleteTempFiles.item" = "个项目";
 "app.deleteTempFiles.items" = "个项目";
-"app.deleteTempFiles.loading" = "正在加载临时文件…";
-"app.deleteTempFiles.title" = "删除临时文件";
+
+"app.dialog.archiveSizeLabel" = "压缩包大小：";
+"app.dialog.copied" = "已拷贝";
+"app.dialog.itemsLabel" = "项目：";
 
 "app.extract.createSeparateFolder" = "创建独立的目标文件夹";
-"app.extract.currentPaths" = "当前路径";
 "app.extract.inheritQuarantine" = "继承已下载文件的隔离属性（如果适用）";
 "app.extract.moveToTrash" = "解压后将压缩包移到废纸篓";
+"app.extract.recoveryLocation" = "请在以下文件夹中查看已保留的文件：\n%@";
 "app.extract.separateFolder" = "独立文件夹：";
 
 "app.fileManager.action.addingFilesToArchive" = "添加文件到压缩包";
@@ -74,8 +83,6 @@
 "app.fileManager.alert.thisArchiveFormat" = "此压缩格式";
 "app.fileManager.archiveTransfer.addMultiple" = "将 %d 个项目添加到压缩包？";
 "app.fileManager.archiveTransfer.addSingle" = "将「%@」添加到压缩包？";
-"app.fileManager.archiveTransfer.archive" = "压缩包：%@";
-"app.fileManager.archiveTransfer.folder" = "文件夹：%@";
 "app.fileManager.archiveTransfer.moveMultiple" = "将 %d 个项目移动到压缩包？";
 "app.fileManager.archiveTransfer.moveSingle" = "将「%@」移动到压缩包？";
 "app.fileManager.archiveTransfer.replaceWarning" = "该位置中同名的现有条目将被替换，不再另行提示。";
@@ -96,20 +103,12 @@
 "app.fileManager.enterFolderName" = "请输入文件夹名。";
 "app.fileManager.enterFullScreen" = "进入全屏幕";
 "app.fileManager.error.cannotExtractSelected" = "所选压缩包项目无法解压。";
-"app.fileManager.error.fileAlreadyExists" = "名为「%@」的文件已存在。";
 "app.fileManager.error.nestedArchiveDirty" = "此内层压缩包在另一个窗格或窗口中有未保存的更改。请先关闭该修改中的实例再重新打开。";
 "app.fileManager.error.nestedArchiveSyncFailed" = "嵌套压缩包无法同步，因为其临时文件已丢失。";
 "app.fileManager.error.noAppToOpen" = "没有可用于打开「%@」的应用程序。";
 "app.fileManager.error.noArchiveItemsToExtract" = "没有可解压的压缩包项目。";
 "app.fileManager.error.noArchiveOpen" = "没有打开的压缩包。";
-"app.fileManager.error.pathNotFound" = "路径「%@」不存在。";
-"app.fileManager.error.selectArchiveItems" = "请先选择一个或多个压缩包项目。";
-"app.fileManager.error.trashFailedFirstFailure" = "第一个失败项目：「%@」：%@";
-"app.fileManager.error.trashFailedReason" = "%d/%d 个选中项目无法移到废纸篓。";
-"app.fileManager.error.trashFailedTitle" = "无法将 %d 个项目移到废纸篓。";
-"app.fileManager.error.unableToCreate" = "无法创建「%@」。";
 "app.fileManager.fileManager" = "文件管理器";
-"app.fileManager.operationNotAvailable" = "操作不可用";
 "app.fileManager.quickLook.cannotPreview" = "当前选择无法预览。";
 "app.fileManager.quickLook.cannotPreviewArchive" = "当前压缩包选择无法预览。";
 "app.fileManager.quickLook.combinedSizeLimit" = "当前选择的快速查看预览限制为 %@，已选文件合计 %@。";
@@ -138,7 +137,6 @@
 "app.fileManager.suspendedDescription" = "此窗格已关闭，点击下方按钮或在地址栏中输入路径以重新打开。";
 "app.fileManager.testOK" = "测试通过";
 
-"app.launchOpen.action.browse" = "浏览";
 "app.launchOpen.action.extractNow" = "立即解压";
 "app.launchOpen.countdown" = "将在 %d 秒后自动解压。";
 "app.launchOpen.title.many" = "正在打开 %d 个压缩包";
@@ -206,9 +204,7 @@
 "app.settings.launchOpen.cancelWindow" = "取消等待时间：";
 "app.settings.launchOpen.cancelWindow.secondsSuffix" = "秒";
 "app.settings.launchOpen.extractImmediately" = "立即解压（自动解压）";
-"app.settings.launchOpen.modifier.none" = "无";
 "app.settings.launchOpen.modifierToInvert" = "改为浏览的修饰键：";
-"app.settings.launchOpen.revealAfterExtract" = "完成后在 Finder 中显示解压项目";
 "app.settings.launchOpen.showContents" = "显示内容";
 "app.settings.limitTo" = "限制为";
 "app.settings.makeDefault" = "设为默认";
@@ -217,6 +213,7 @@
 "app.settings.noDefaultApp" = "没有默认应用";
 "app.settings.noMatchingFileTypes" = "没有匹配的文件类型";
 "app.settings.openFinderQuickActionsSettings" = "打开访达快速操作设置";
+"app.settings.preferStandaloneDialogWindows" = "将表单与对话框作为独立窗口打开";
 "app.settings.preset" = "预设";
 "app.settings.quickActionsDescription" = "打开系统设置中的「访达快速操作」页面，查看 %@ 的快速操作是否已启用。";
 "app.settings.quickActionsNote" = "访达快速操作的启用状态由 macOS 在系统设置中管理。";
@@ -244,7 +241,6 @@
 "app.settings.workingFolderTitle" = "临时压缩包的工作文件夹：";
 
 "app.shortcut.openSelectedItem" = "打开选中项";
-"app.shortcut.quickLook" = "快速查看";
 "app.shortcut.switchPanes" = "切换窗格";
 "app.shortcut.toggleDualPane" = "切换双栏";
 "app.shortcut.toggleHiddenFiles" = "切换隐藏文件显示";
@@ -253,23 +249,52 @@
 "app.view.systemTimeFormat" = "系统格式";
 "app.view.unifiedToolbarStyle" = "统一样式";
 
-"archive.cannotStartEditor" = "无法启动外部编辑器。";
+"archive.cannotUpdateFile" = "无法更新文件「{0}」。";
+"archive.fileAlreadyExists" = "名为「{0}」的文件已存在。";
 
 "benchmark.passes" = "轮数：";
+
+"checksum.calculating" = "正在校验…";
 
 "column.changed" = "元数据修改时间";
 "column.hostOS" = "宿主系统";
 
+"compress.archiveFormat" = "格式：";
 "compress.browse" = "浏览…";
+"compress.compressionLevel" = "等级：";
+"compress.compressionMethod" = "方法：";
+"compress.cpuThreads" = "CPU 线程：";
 "compress.createSFX" = "创建 Windows 自解压程序";
+"compress.solidBlockSize" = "固实分块：";
+
+"delete.askFile" = "删除「{0}」？";
+"delete.askFolder" = "删除「{0}」及其全部内容？";
+"delete.askMultiple" = "删除选中的 {0} 个项目？";
+"delete.deleting" = "正在删除…";
 
 "extract.eliminateDuplication" = "排除重复的根目录";
+"extract.overwriteMode" = "覆盖模式：";
+"extract.pathMode" = "路径模式：";
 
+"fileop.copying" = "正在复制…";
+"fileop.moving" = "正在移动…";
+"fileop.renaming" = "正在重命名…";
+
+"menu.copyTo" = "复制到…";
+"menu.moveTo" = "移动到…";
 "menu.openOutside" = "在外部打开";
+
+"progress.opening" = "正在打开…";
+"progress.scanning" = "正在扫描…";
+
+"settings.specified" = "指定位置：";
 
 "shell.openArchive" = "打开压缩包…";
 
-"tools.deleteTempFiles" = "删除临时文件...";
+"split.toVolumesBytes" = "分卷大小：";
 
+"tools.deleteTempFiles" = "删除临时文件…";
+
+"view.foldersHistory" = "文件夹历史…";
 "view.openRootFolder" = "打开根目录";
 "view.showHiddenFiles" = "显示隐藏文件";

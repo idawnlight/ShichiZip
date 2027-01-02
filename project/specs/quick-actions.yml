@@ -18,7 +18,9 @@ targets:
         path: ../../ShichiZip/Utilities/SZLog.swift
       - &shared_swift_defaults_source
         path: ../../ShichiZip/Utilities/SZSharedUserDefaults.swift
+      - path: ../../ShichiZip/Utilities/PreferencesStore.swift
     dependencies:
+      - sdk: AppIntents.framework
       - sdk: AppKit.framework
       - sdk: Security.framework
       - sdk: UniformTypeIdentifiers.framework

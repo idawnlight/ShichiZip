@@ -224,7 +224,7 @@ enum FileManagerShortcutCommand: String, CaseIterable {
         case .openSelectedItem:
             SZL10n.string("app.shortcut.openSelectedItem")
         case .toggleQuickLook:
-            SZL10n.string("app.shortcut.quickLook")
+            SZL10n.string("app.settings.quickLook")
         case .goUpOneLevel:
             SZL10n.string("view.upOneLevel")
         case .renameSelection:

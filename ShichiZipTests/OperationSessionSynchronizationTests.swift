@@ -91,6 +91,56 @@ final class OperationSessionSynchronizationTests: XCTestCase {
         XCTAssertFalse(session.isWaitingForUserInteraction)
     }
 
+    func testPrecancelledPasswordAndChoiceRequestsDoNotInvokeHandlers() {
+        let session = SZOperationSession()
+        session.passwordRequestHandler = { _, _ in
+            XCTFail("Cancelled password request reached its handler")
+            return false
+        }
+        session.choiceRequestHandler = { _ in
+            XCTFail("Cancelled choice request reached its handler")
+            return 0
+        }
+        session.requestCancel()
+        let passwordRequest = SZOperationPasswordRequest(title: "Password", message: nil, archivePath: nil,
+                                                         entryPath: nil, initialValue: nil, retryAfterFailure: false)
+        let choice = SZOperationChoiceRequest(style: .warning, title: "Continue?", message: nil,
+                                              buttonTitles: ["Continue", "Cancel"],
+                                              defaultButtonIndex: 0, cancelButtonIndex: 1)
+        XCTAssertFalse(session.requestPassword(passwordRequest, password: nil))
+        XCTAssertEqual(session.requestChoice(choice), choice.cancelButtonIndex)
+        XCTAssertFalse(session.isWaitingForUserInteraction)
+    }
+
+    func testArchiveMetadataIsReadableAcrossThreadsDuringPasswordPrompt() throws {
+        let url = try makeArchive(named: "metadata-during-prompt", payloadFileName: "secret.txt",
+                                  payloadContents: "secret payload", password: "correct-password")
+        let archive = SZArchive()
+        try archive.open(atPath: url.path, session: SZOperationSession())
+        let session = SZOperationSession()
+        var prompts = 0
+        session.passwordRequestHandler = { _, password in
+            prompts += 1
+            guard prompts == 1 else {
+                XCTFail("Unexpected extra password prompt")
+                return false
+            }
+            XCTAssertTrue(Self.workerCompletes {
+                XCTAssertEqual(archive.formatName, "7z")
+                XCTAssertTrue(archive.canWrite)
+                XCTAssertFalse(archive.isSolidArchive)
+            })
+            password?.pointee = "correct-password" as NSString
+            return true
+        }
+        try archive.test(with: session)
+        XCTAssertEqual(prompts, 1)
+        archive.close()
+        XCTAssertNil(archive.formatName)
+        XCTAssertFalse(archive.canWrite)
+        XCTAssertFalse(archive.isSolidArchive)
+    }
+
     func testWorkerChoiceAllowsReentryAndRestoresInteractionState() async {
         let session = SZOperationSession()
         let finished = expectation(description: "choice request finishes")
